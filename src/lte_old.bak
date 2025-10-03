@@ -1,0 +1,6277 @@
+/**
+  ******************************************************************************
+  * @file    lte_lte.c
+  * @author  FRiq
+  * @version R.1
+  * @date    2018/06/07
+  * @brief   Driver GPRS 3G LTE
+  ******************************************************************************
+*/
+
+/* Includes ------------------------------------------------------------------*/
+#include "stm32f10x.h"
+#include "hw_config.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#include "sms.h"
+#include "driver.h"
+
+
+#include "mdbsslv.h"
+#include "mdbslv.h"
+#include "dbase.h"
+#include "dbasetable.h"
+#include "configuration.h"
+
+#include "consola.h"
+
+#include "webservice.h"
+#include "lte.h"
+
+/* Private typedef -----------------------------------------------------------*/
+
+/*
+typedef struct{
+	uint32_t id;
+    uint32_t connection_timeout;
+    uint32_t check_timeout;
+    uint32_t retrieve_timeout;
+    uint32_t retrieve_qtty;
+    uint32_t send_qtty;
+    uint32_t send_block;
+    uint32_t socket_status;
+    uint32_t retrieve_index;
+    uint32_t retrieve_qttyrd;
+    uint32_t send_index;
+	boolean  enable_flag;
+	boolean  sendnow_flag;
+	boolean  sent_flag;
+    boolean  retrieve_flag;
+    boolean  send_flag;
+    boolean  traffic_flag;
+	uint8_t	 retrieve_array[256];
+	uint8_t	 send_array[1024];
+	char 	 retrieve_string[512];
+	char 	 send_string[2048];
+	char     id_string[8];
+	}lte_connection_typeDef;
+*/
+
+typedef struct{
+	int32_t byte[4];
+}ipv4_TypeDef;
+
+
+typedef struct{
+	int32_t status;
+	int32_t type;
+	ipv4_TypeDef remote_address;
+	int32_t remote_port;
+	ipv4_TypeDef local_address;
+	int32_t local_port;
+}sckt_TypeDef;
+
+
+typedef struct{
+	int32_t status;
+	int32_t rssi;
+	int32_t dBm;
+	int32_t timeout;
+	boolean dnsmode;
+    int32_t timer;
+    int32_t close_timeout;
+    int32_t checkstatus_timeout;
+    int32_t retrieve_timeout;
+    int32_t send_timeout;
+    int32_t checkstatus_limit;
+    int32_t close_limit;
+    int32_t response_limit;
+	int32_t method;
+	uint8_t url[128];
+    int32_t buffer_length;
+	uint8_t buffer[2048];
+	int32_t send_flag;
+	int32_t retrieve_flag;
+	int32_t message_flag;
+}connection_TypeDef;
+
+
+typedef struct {
+    lte_Enum state;
+    lte_status_Enum status;
+    lte_command_Enum command;
+    // lte_connection_typeDef connect;
+    uint32_t oldstate;
+    uint32_t hundredth;
+    uint32_t oldhundredth;
+    uint32_t deltahundredth;
+    uint32_t timeout;
+    uint32_t stt_timeout;
+    uint32_t cmdretries;
+    // uint32_t error;
+     int32_t result;
+    uint32_t run;
+     int32_t dBm;
+    uint32_t localport;
+    uint32_t oldsec;
+    uint32_t rxbytes;
+    uint32_t baudrate;
+    uint32_t print_timeout;
+    uint32_t simcard_cs;
+    uint32_t connectionID;
+    uint32_t tmp;
+    boolean  reconnect_flag;
+    boolean  change_baudrate_flag;
+    boolean  reset_flag;
+}machine_TypeDef;
+
+typedef struct {
+    char     manufacturer[32];
+    char     model[32];
+    char     revision[32];
+    char     imei[32];
+    char     iccid[32];
+    char     imsi[32];
+    char     clock[32];
+    char     rssi[32];
+    char     dBm[32];
+    char     time[32];
+    char     operator_code[32];
+    char     apn[32];
+    char     user[32];
+    char     pass[32];
+    char     remote_protocol[32];
+    char     remote_domainname[32];
+    char     dnsmode[32];
+    char     remote_address[32];
+    char     remote_port[32];
+    char     local_address[32];
+    char     local_port[32];
+    char     autobauding[32];
+    char     sim[32];
+    char     gsm[32];
+    char     gprs[32];
+    char     operator_name[32];
+    char     packet_context[32];
+    char     cell_location[32];
+    char     cell_id[32];
+    char     technology[32];
+    char     band[32];
+    char     channel[32];
+    char     connection[32];
+}diagnostic_TypeDef;
+
+typedef struct {
+	uint8_t  buffer[256];
+	uint32_t length;
+	boolean  flag;
+}debug_TypeDef;
+
+typedef struct {
+	machine_TypeDef    machine;
+	connection_TypeDef connection;
+	sckt_TypeDef       socket;
+	diagnostic_TypeDef diagnostic;
+	debug_TypeDef      debug;
+}lte_TypeDef;
+
+
+
+// char config_buffer[2048];
+
+
+/* Private define ------------------------------------------------------------*/
+
+#undef  _LTE_
+
+#define _LTE_PRINT_
+// #undef _LTE_PRINT_
+
+#define _POWEROFF_TIMEOUT_              300
+#define _POWERON_TIMEOUT_			    300
+#define _BUTTONON_TIMEOUT_				150
+#define _BUTTONDELAY_TIMEOUT_           300
+#define _AUTOBAUDING_DELAY_             150
+#define _AUTOBAUDING_MAX_RETRIES_        15
+#define _DELAYBETWEENCOMMAND_TIMEOUT_    50
+#define _COMMANDDELAY_TIMEOUT_          100
+#define _COMMANDDELAY_TIMEOUT_BY_3_     300
+#define _COMMANDDELAY_TIMEOUT_BY_5_     500
+#define _COMMANDDELAY_TIMEOUT_BY_15_   1500
+#define _COMMANDDELAY_TIMEOUT_BY_30_   3000
+#define _PHONEFUNCTIONALITY_TIMEOUT_   3000
+#define _SIMINSERTED_TIMEOUT_          2000
+#define _DELAYREGISTERSTATUS_TIMEOUT_   500
+#define _NETWORKREADY_TIMEOUT_         9000
+#define _ACTIVATECOMMANDDELAY_TIMEOUT_ 3000
+#define _ACTIVATION_TIMEOUT_          15000
+#define _DEACTIVATION_TIMEOUT_         4500
+#define _LOCALIP_TIMEOUT_              4500
+#define _OPENCONNECTION_TIMEOUT_       6000
+#define _CLOSECONNECTION_TIMEOUT_      3000
+#define _SENDDATADELAY_TIMEOUT_        3000
+#define _ESCAPESEQUENCE_TIMEOUT_       3000
+#define _CONNECTIONSTATUS_TIMEOUT_      500
+#define _SWITCHTODATAMODE_TIMEOUT_      500
+#define _RESETCONNECTION_TIMEOUT_     90000
+#define _SHUTDOWN_TIMEOUT_             6000
+
+#define _SEND_TIMEOUT_         		   1000
+
+#define _QUERYIPANSWER_TIMEOUT_        6000
+#define _DELAYDNSBYIPQIURC_TIMEOUT_     500
+
+#define _HEARTBEAT_TIMEOUT_            3000
+#define _RETRIEVE_TIMEOUT_             1500
+#define _CHECKRX_TIMEOUT_              3000
+#define _CHECKCONNECTION_TIMEOUT_      5000
+
+#define _SENTCHARACTERS_TIMEOUT_        500
+#define _ACKSENTCHARS_TIMEOUT_          500
+#define _QUERYSENTCHARACTERS_TIMEOUT_   500
+
+#define _WAITTEXTDELAY_TIMEOUT_        6000
+
+#define CR_CHAR 10
+#define LF_CHAR 13
+
+
+/* Private macro -------------------------------------------------------------*/
+
+/* Private constants ---------------------------------------------------------*/
+
+//const char Closed_String[]={"CLOSED"};
+
+#define MAX_OPERATOR_QTTY   15
+#define COLUMN  4
+
+const char * OperatorList[MAX_OPERATOR_QTTY][COLUMN] = {
+		{"722310","igprs.claro.com.ar","clarogprs","claro999"},   // Claro Argentina
+		{"722320","igprs.claro.com.ar","clarogprs","claro999"},   // Claro Argentina
+		{"722330","igprs.claro.com.ar","clarogprs","claro999"},   // Claro Argentina
+		{"722010","internet.gprs.unifon.com.ar","wap","wap"},     // Movistar Argentina
+		{"72201","internet.gprs.unifon.com.ar","wap","wap"},      // Movistar Argentina
+		{"722070","internet.gprs.unifon.com.ar","wap","wap"},     // Movistar Argentina
+		{"72207","internet.gprs.unifon.com.ar","wap","wap"},      // Movistar Argentina
+		{"72234","internet.personal.com","gprs","adgj"},          // Personal Argentina
+		{"722341","internet.personal.com","gprs","adgj"},         // Personal Argentina
+		{"73003","bam.clarochile.cl","clarochile","clarochile"},  // Claro Chile
+		{"73001","imovil.entelpcs.cl","entelpcs","entelpcs"},     // Entel Chile
+		{"73010","imovil.entelpcs.cl","entelpcs","entelpcs"},     // Entel Chile
+		{"73002","web.tmovil.cl","web","web"},                    // Movistar Chile
+		{"73007","web.tmovil.cl","web","web"},                    // Movistar Chile
+		{"73008","movil.vtr.com","movilvtr","movilvtr"},          // VTR Movil Chile
+	};
+
+/* Private variables ---------------------------------------------------------*/
+lte_TypeDef       lte;
+lte_cfg_typeDef   lte_cfg;
+socket_TypeDef    driver_socket;
+
+gps_TypeDef       lte_gps;
+
+
+char null[] = "Null";
+
+/* Private macro -------------------------------------------------------------*/
+
+/* Private variables ---------------------------------------------------------*/
+
+/* Private function prototypes -----------------------------------------------*/
+
+/* Private function ----------------------------------------------------------*/
+
+
+lte_cfg_typeDef *
+lte_GetLteCfgPtr(void)
+{
+	return(&lte_cfg);
+}
+
+
+int32_t
+lte_Rssi2dBm(int32_t rssi)
+{
+int32_t result;
+
+	if(rssi==99){
+	 result = -120;
+	}else{
+	 result = -114 + rssi*2;
+	}
+	return(result);
+}
+
+
+int32_t
+lte_RSSITodBmConversion(uint32_t rssi)
+{
+int32_t result;
+
+	if(rssi==99){
+	 result = -120;
+	}else{
+	 result = -114 + rssi*2;
+	}
+	return(result);
+}
+
+
+
+/******************************************************************************/
+
+
+boolean
+lte_OperatorConfiguration(char * op_code, char * apn, char * user, char * pass)
+{
+uint32_t i;
+
+	for(i=0;i<MAX_OPERATOR_QTTY;i++){
+		// copy operator configuration
+		if(strcmp(op_code,OperatorList[i][0])==0){
+			strcpy(apn,OperatorList[i][1]);
+			strcpy(user,OperatorList[i][2]);
+			strcpy(pass,OperatorList[i][3]);
+			}else{
+			strcpy(apn,OperatorList[3][1]);
+			strcpy(user,OperatorList[3][2]);
+			strcpy(pass,OperatorList[3][3]);
+			}
+		}
+	// print
+	// sprintf(lte.debug.buffer,"\r\nAPN %s",apn);
+	// sprintf(lte.debug.buffer,"\r\nUSER %s",user);
+	// sprintf(lte.debug.buffer,"\r\nPASS %s",pass);
+	// }
+	return(TRUE);
+}
+
+void
+lte_ResetDiagnostic(void)
+{
+	strcpy(lte.diagnostic.autobauding,"Null");
+	strcpy(lte.diagnostic.sim,"Null");
+	strcpy(lte.diagnostic.gsm,"Null");
+	strcpy(lte.diagnostic.gprs,"Null");
+	strcpy(lte.diagnostic.technology,"Null");
+	strcpy(lte.diagnostic.band,"Null");
+	strcpy(lte.diagnostic.channel,"Null");
+	strcpy(lte.diagnostic.operator_name,"Null");
+	strcpy(lte.diagnostic.operator_code,"Null");
+	strcpy(lte.diagnostic.apn,"Null");
+	strcpy(lte.diagnostic.user,"Null");
+	strcpy(lte.diagnostic.pass,"Null");
+	strcpy(lte.diagnostic.local_address,"Null");
+	strcpy(lte.diagnostic.local_port,"Null");
+	strcpy(lte.diagnostic.remote_address,"Null");
+	strcpy(lte.diagnostic.remote_port,"Null");
+	strcpy(lte.diagnostic.remote_protocol,"Null");
+	strcpy(lte.diagnostic.remote_domainname,"Null");
+	strcpy(lte.diagnostic.connection,"Null");
+}
+
+
+/********************************************************************/
+/********************************************************************/
+
+boolean
+lte_SendString(uint8_t * ptr)
+{
+int32_t len;
+
+	len = strlen((char*)ptr);
+
+	if(len<=0){
+		return(FALSE);
+		}
+
+	strcpy((char*)lte.connection.buffer,(char*)ptr);
+
+	lte.connection.send_flag = TRUE;
+	return(TRUE);
+}
+
+/********************************************************************/
+
+
+void
+lte_SetMachineCommand(lte_command_Enum cmmd)
+{
+	lte.machine.command = cmmd;
+}
+
+
+/********************************************************************/
+
+
+lte_status_Enum
+lte_GetMachineStatus(void)
+{
+	return(lte.machine.status);
+}
+
+/********************************************************************
+  * @brief  
+  * @param  none
+  * @retval none
+  *******************************************************************/
+void 
+lte_MachineInit(void)
+{
+  lte.machine.state = LTE_IDLE_st;
+
+  // SIMCard Chip Select Reset
+  lte.machine.simcard_cs = 0;
+  driver_SimCardSelect(lte.machine.simcard_cs);
+
+  lte_ResetDiagnostic();
+}
+
+
+
+
+/******************************************************************
+  * @brief  
+  * @param  none
+  * @retval none
+*******************************************************************/
+uint32_t
+lte_Machine(void)
+{
+uint32_t i;
+//int32_t res;
+boolean success;
+ int32_t itmp;
+ int32_t result;
+char lte_buffer[32];
+char strng1[32];
+char strng2[32];
+char strng3[32];
+int32_t tmp1,tmp2,tmp3;
+// char * ptr;
+char debug_buffer[256];
+// uint8_t body_strng[1024];
+
+daqHttp_t * http_p;
+
+    if(lte.machine.state != lte.machine.oldstate){
+    	// Print
+		sprintf(debug_buffer,"\r\n\nLTE_st = %d",(int)lte.machine.state);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+        // update state machine
+        lte.machine.oldstate = lte.machine.state;
+        }
+
+    // hundredth seconds counter
+    lte.machine.hundredth = hw_tim_GetHundredthCounter();
+    // reset delta hundredth
+    lte.machine.deltahundredth = 0;
+    // Increment
+    if(lte.machine.hundredth > lte.machine.oldhundredth){
+    	lte.machine.deltahundredth = lte.machine.hundredth - lte.machine.oldhundredth;
+    	}
+    // Increment
+    if(lte.machine.hundredth < lte.machine.oldhundredth){
+    	lte.machine.deltahundredth = (0x80000000 + lte.machine.hundredth) - lte.machine.oldhundredth;
+       	}
+    // update old hundredth counter
+	lte.machine.oldhundredth = lte.machine.hundredth;
+    // increment counters
+	lte.machine.timeout    	           += lte.machine.deltahundredth;
+	lte.machine.stt_timeout 	       += lte.machine.deltahundredth;
+
+	lte.connection.close_timeout       += lte.machine.deltahundredth;
+	lte.connection.retrieve_timeout    += lte.machine.deltahundredth;
+	lte.connection.checkstatus_timeout += lte.machine.deltahundredth;
+
+	lte.connection.send_timeout        += lte.machine.deltahundredth;
+
+	lte.connection.timer               += lte.machine.deltahundredth;
+
+	/*
+	if((lte.print_timeout>500)&&(lte.machine.state == LTE_CONNECTED_st)){
+
+		lte.print_timeout = 0;
+		// print
+		sprintf(debug_buffer,"\r\nCheck T %d Retrieve T %d",
+				(int)lte.connect.check_timeout,(int)lte.connect.retrieve_timeout);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+		// print
+		sprintf(debug_buffer,"\r\nConnection T %d Hundredth %d",
+				(int)lte.connect.connection_timeout,(int)lte.machine.hundredth);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+	  	}
+
+	if((lte.print_timeout>800)&&(lte.machine.state != LTE_CONNECTED_st)){
+	  lte.print_timeout = 0;
+	  // Print
+	  sprintf(debug_buffer,"\r\nConnection T %d Hundredth %d",(int)lte.connect.connection_timeout,(int)lte.machine.hundredth);
+	  // Concatenate string
+	  console_DebugStrng(debug_buffer);
+	  }
+
+	if(lte.reset_flag == TRUE){
+	    lte.reset_flag = FALSE;
+		lte.machine.state = LTE_OUTOFSERVICE_st;
+		sprintf(debug_buffer,"\r\nMOVIL RESET FLAG");
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+	  	}
+
+	*/
+
+
+    // PACKET Driver State Machine
+    switch(lte.machine.state){
+
+    // waiting
+    case LTE_IDLE_st:
+
+        // Not Press Start Button
+        driver_ButtonOff();
+        // Module Power Off
+        driver_PowerOff();
+        // default state
+        lte.machine.state   = LTE_IDLE_st;
+		// machine status power shut off
+		lte.machine.status  = LTE_STATUS_INITIAL;
+        // reset timeout
+        lte.machine.timeout     = 0;
+        lte.machine.stt_timeout = 0;
+
+        // connection timeout
+		lte.connection.timeout  = 0;
+
+		// start connection machine
+		lte.machine.baudrate = 38400;
+		hw_usart_COM3Init(lte.machine.baudrate);
+
+		// Print
+		sprintf(debug_buffer,"\r\n BAUDRATE %d",(int)lte.machine.baudrate);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+
+		// Restore Configuration
+		lte.machine.state = LTE_CONFIGURATION_st;
+        break;
+
+
+	// Module Power OFF
+	case LTE_POWEROFF_st:
+
+		// default state
+		lte.machine.state = LTE_POWEROFF_st;
+		// Module Power Off
+		driver_PowerOff();
+
+		// Wait 7 seconds
+		if(lte.machine.timeout>_POWEROFF_TIMEOUT_){
+			// Print
+			sprintf(debug_buffer,"\r\n PowerOff Timeout");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state      = LTE_CONFIGURATION_st;
+			}
+		break;
+
+
+    // Restore Configuration
+    case LTE_CONFIGURATION_st:
+    	// default state
+        lte.machine.state = LTE_CONFIGURATION_st;
+        // Reset Counters
+    	lte_ResetDiagnostic();
+        // Read Configuration Again
+		// Restore LTE Configuration
+		config_RestoreLteConfiguration();
+        // Next state
+        lte.machine.state  = LTE_POWERON_st;
+    	break;
+
+
+    // Module Power ON
+    case LTE_POWERON_st:
+
+    	// default state
+        lte.machine.state = LTE_POWERON_st;
+        // Module Power On
+        driver_PowerOn();
+        // machine status connecting
+        lte.machine.status  = LTE_STATUS_POWERON;
+        // Wait 1.5 seconds
+        if(lte.machine.timeout>_POWERON_TIMEOUT_){
+            // Press Start Button
+            driver_ButtonOn();
+            // print
+			sprintf(debug_buffer,"\r\n PowerOn - ButtonOn");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+            lte.machine.timeout    = 0;
+            lte.machine.cmdretries = 0;
+            lte.machine.state      = LTE_BUTTON_ON_st;
+            }
+        break;
+
+
+    case LTE_BUTTON_ON_st:
+
+    	// default state
+        lte.machine.state = LTE_BUTTON_ON_st;
+        // Wait 1.5 seconds
+        if(lte.machine.timeout>_BUTTONON_TIMEOUT_){
+            // Release Start Button
+            driver_ButtonOff();
+
+			sprintf(debug_buffer,"\r\n PowerOn - ButtonOff");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Ningun byte para recibir
+			driver_RxBufferFlush();
+			// Limpia String de Recepcion
+			driver_ReceiveAnswerInit();
+
+            lte.machine.timeout    = 0;
+            lte.machine.cmdretries = 0;
+            lte.machine.state      = LTE_BUTTON_DELAY_st;
+            }
+        break;
+
+
+    case LTE_BUTTON_DELAY_st:
+    	// default state
+        lte.machine.state = LTE_BUTTON_DELAY_st;
+        // Wait for success
+        success = driver_CheckForAnswer("RDY");
+        if(success == TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n PHONE READY");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+            lte.machine.cmdretries = 0;
+            lte.machine.timeout    = 0;
+            lte.machine.state      = LTE_CMD_PHONEFUNCTIONALITY_st;
+            }
+        // Wait For 5 seconds
+        if(lte.machine.timeout>_BUTTONDELAY_TIMEOUT_){
+			lte.machine.change_baudrate_flag = FALSE;
+            lte.machine.timeout = 0;
+            lte.machine.cmdretries = 0;
+            lte.machine.state   = LTE_CMD_AUTOBAUDING_st;
+            }
+        break;
+
+
+    // Auto Detect baud rate
+    case LTE_CMD_AUTOBAUDING_st:
+
+        // default state
+        lte.machine.state   = LTE_CMD_AUTOBAUDING_st;
+        // Wait 2 seconds
+        if(lte.machine.timeout>_AUTOBAUDING_DELAY_){
+			// print
+			sprintf(debug_buffer,"\r\n AUTOBAUDING CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+        	driver_Autobauding();
+        	lte.machine.timeout = 0;
+            lte.machine.cmdretries++;
+            lte.machine.state = LTE_WAIT_AUTOBAUDING_st;
+            }
+
+        // Only 5 retries
+        if(lte.machine.cmdretries > _AUTOBAUDING_MAX_RETRIES_){
+			// print
+			sprintf(debug_buffer,"\r\n AUTOBAUDING RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+        	lte.machine.timeout = 0;
+        	// Shut down module
+			lte.machine.state   = LTE_POWEROFF_st;
+        	}
+    	break;
+
+
+    // Wait Baud rate answer
+    case LTE_WAIT_AUTOBAUDING_st:
+
+    	// default state
+        lte.machine.state   = LTE_WAIT_AUTOBAUDING_st;
+        // Wait for success
+        success = driver_CheckForAnswer("OK");
+        if(success == TRUE){
+        	strcpy(lte.diagnostic.autobauding,"OK");
+			// print
+			sprintf(debug_buffer,"\r\n AUTOBAUDING OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+            lte.machine.cmdretries = 0;
+            lte.machine.timeout = 0;
+            // machine state timeout
+            lte.machine.stt_timeout = 0;
+            // change baud rate
+            if(lte.machine.change_baudrate_flag == TRUE){
+            	// Next State
+            	lte.machine.state =  LTE_CMD_BAUDRATE_st;
+            	}else{
+            	// Next State
+            	// lte.machine.state =  LTE_CMD_PHONEIDENTIFICATION_st;
+    			lte.machine.state =  LTE_CMD_PHONEFUNCTIONALITY_st;
+            	}
+        	}
+
+        // timeout
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_3_){
+
+			lte.machine.change_baudrate_flag = TRUE;
+
+			if(lte.machine.baudrate == 460800){
+				lte.machine.baudrate = 0;
+				}
+			if(lte.machine.baudrate == 230400){
+				lte.machine.baudrate = 460800;
+				}
+			if(lte.machine.baudrate == 115200){
+				lte.machine.baudrate = 230400;
+				}
+			if(lte.machine.baudrate == 57600){
+				lte.machine.baudrate = 115200;
+				}
+			if(lte.machine.baudrate == 38400){
+				lte.machine.baudrate = 57600;
+				}
+			if(lte.machine.baudrate == 19200){
+				lte.machine.baudrate = 38400;
+				}
+			if(lte.machine.baudrate == 9600){
+				lte.machine.baudrate = 19200;
+				}
+			if(lte.machine.baudrate == 0){
+				lte.machine.baudrate = 9600;
+				}
+	        hw_usart_COM3Init(lte.machine.baudrate);
+
+	        // debug
+			sprintf(debug_buffer,"\r\n BAUDRATE %d",(int)lte.machine.baudrate);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.machine.state = LTE_CMD_AUTOBAUDING_st;
+			lte.machine.timeout = 0;
+
+			}
+    	break;
+
+
+	// Phone ready
+	case LTE_CMD_BAUDRATE_st:
+
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n PHONE BAUDRATE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Register Status command
+			driver_BaudRate("38400");
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_BAUDRATE_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n BAUDRATE TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			strcpy(lte.diagnostic.autobauding,"TIMEOUT");
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM Response
+	case LTE_WAIT_BAUDRATE_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_BAUDRATE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// start connection machine
+			lte.machine.baudrate = 38400;
+			hw_usart_COM3Init(lte.machine.baudrate);
+			// print
+			sprintf(debug_buffer,"\r\nLTE - BAUDRATE %d",(int)lte.machine.baudrate);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.autobauding,"OK");
+			// default next state
+			lte.machine.state = LTE_NEXTCMD_BAUDRATE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_15_){
+			lte.machine.state = LTE_CMD_BAUDRATE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_BAUDRATE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_BAUDRATE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state =  LTE_CMD_STORE_st;
+			}
+		break;
+
+
+	// Store Parameters to User Defined Profile
+	case LTE_CMD_STORE_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n STORE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_StoreParameters();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_STORE_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n STORE PARAMETERS CMD RETRIES");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Store Response
+	case LTE_WAIT_STORE_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_STORE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\nLTE - STORE PARAMETERS OK ");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_STORE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_15_){
+			lte.machine.state = LTE_CMD_STORE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_STORE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_STORE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_MANUFACTURER_st;
+			}
+		break;
+
+
+	// Store Parameters to User Defined Profile
+	case LTE_CMD_MANUFACTURER_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n MANUFACTURER CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_Manufacturer();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_MANUFACTURER_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n MANUFACTURER CMD RETRIES");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Store Response
+	case LTE_WAIT_MANUFACTURER_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_MANUFACTURER_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// response
+			driver_ExtractResponse(lte.diagnostic.manufacturer);
+			// print
+			sprintf(debug_buffer,"\r\nLTE - MANUFACTURER OK - %s",lte.diagnostic.manufacturer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_MANUFACTURER_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_MANUFACTURER_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_MANUFACTURER_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_MANUFACTURER_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_TAMODEL_st;
+			}
+		break;
+
+
+	// Store Parameters to User Defined Profile
+	case LTE_CMD_TAMODEL_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n TAMODEL CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_TAModel();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_TAMODEL_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n TAMODEL CMD RETRIES");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Store Response
+	case LTE_WAIT_TAMODEL_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_TAMODEL_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// response
+			driver_ExtractResponse(lte.diagnostic.model);
+			// print
+			sprintf(debug_buffer,"\r\nLTE - TAMODEL OK - %s",lte.diagnostic.model);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_TAMODEL_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_TAMODEL_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_TAMODEL_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_TAMODEL_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_SOFTRELEASE_st;
+			}
+		break;
+
+
+	// Store Parameters to User Defined Profile
+	case LTE_CMD_SOFTRELEASE_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n SOFTRELEASE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_SoftRelease();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SOFTRELEASE_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n SOFTRELEASE CMD RETRIES");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Store Response
+	case LTE_WAIT_SOFTRELEASE_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_SOFTRELEASE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// response
+			driver_ExtractResponse(lte.diagnostic.revision);
+			// print
+			sprintf(debug_buffer,"\r\nLTE - SOFTRELEASE OK - %s",lte.diagnostic.revision);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SOFTRELEASE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SOFTRELEASE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SOFTRELEASE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SOFTRELEASE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			// lte.machine.state = LTE_CMD_PHONEFUNCTIONALITY_st;
+			lte.machine.state = LTE_CMD_AIRPLANEMODE_st;
+			}
+		break;
+
+
+	// Phone ready
+	case LTE_CMD_AIRPLANEMODE_st:
+
+		// timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n AIRPLANE MODE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_AirplaneMode();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_AIRPLANEMODE_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n AIRPLANE MODE TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Response
+	case LTE_WAIT_AIRPLANEMODE_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_AIRPLANEMODE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n AIRPLANE MODE OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// default next state
+			lte.machine.state = LTE_NEXTCMD_AIRPLANEMODE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_AIRPLANEMODE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_AIRPLANEMODE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_AIRPLANEMODE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			// SIM Card Status
+			lte.machine.state = LTE_WAIT_FULLFUNCTIONALITY_st;
+			}
+		break;
+
+
+	// Stay here
+	case LTE_WAIT_FULLFUNCTIONALITY_st:
+
+		// Status
+		lte.machine.status = LTE_STATUS_AIRPLANE_MODE;
+		// Actual State
+		lte.machine.state  = LTE_NEXTCMD_AIRPLANEMODE_st;
+
+		// CONNECT command
+		if(lte.machine.command == LTE_CMMND_GSM_CONNECT){
+			// Status
+			lte.machine.status &= LTE_STATUS_AIRPLANE_MODE_MASK;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_PHONEFUNCTIONALITY_st;
+			}
+
+		break;
+
+
+	// Phone ready
+	case LTE_CMD_PHONEFUNCTIONALITY_st:
+
+		// timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n PHONE FUNCTIONALITY CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_FullPhoneFunctionality();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_PHONEFUNCTIONALITY_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n PHONE FUNCTIONALITY TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+
+	// WAIT SIM Response
+	case LTE_WAIT_PHONEFUNCTIONALITY_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_PHONEFUNCTIONALITY_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n FULL PHONE FUNCTIONALITY OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// default next state
+			lte.machine.state = LTE_NEXTCMD_PHONEFUNCTIONALITY_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_PHONEFUNCTIONALITY_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_PHONEFUNCTIONALITY_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_PHONEFUNCTIONALITY_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			// SIM Card Status
+			lte.machine.state = LTE_CMD_SIMDETECTION_st;
+			}
+		break;
+
+
+	// Is SIM Inserted
+	case LTE_CMD_SIMDETECTION_st:
+
+		// timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n SIM DETECTION CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_SimDetectionCmd();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SIMDETECTION_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n SIM DETECTION CMD TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.sim,"NOT HERE");
+			// Start Again
+			lte.machine.state = LTE_NEXTCMD_SIMDETECTION_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM DETECTION CMD Response
+	case LTE_WAIT_SIMDETECTION_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_SIMDETECTION_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\nLTE - SIM DETECTION OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SIMDETECTION_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_SIMDETECTION_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SIMDETECTION_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SIMDETECTION_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_SIM_st;
+			}
+		break;
+
+
+	// Is SIM Inserted
+	case LTE_CMD_SIM_st:
+
+		// timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n IS THERE SIM ? - SIMCARD %d",(int)lte.machine.simcard_cs);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_SimCardStatus();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SIM_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n SIM TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.sim,"TIMEOUT");
+			// Start Again
+			lte.machine.state = LTE_NEXTCMD_SIM_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM Response
+	case LTE_WAIT_SIM_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_SIM_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("+CPIN: READY");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\nLTE - SIM OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.sim,"OK");
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SIM_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_SIM_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SIM_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SIM_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_ATI_st;
+			}
+		break;
+
+
+	case LTE_CMD_ATI_st:
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n ATI");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Time to Voice Call completion 45 seconds
+			driver_PhoneIdentification();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_ATI_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n ATI RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Answer
+	case LTE_WAIT_ATI_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_ATI_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Waiting right answer
+			driver_ExtractATI(lte.diagnostic.revision);
+			// print
+			sprintf(debug_buffer,"\r\nLTE  - ATI %s",lte.diagnostic.revision);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_ATI_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_ATI_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_ATI_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_ATI_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// start again
+			lte.machine.state =  LTE_CMD_IMEI_st;
+			}
+		break;
+
+
+	// Get IMEI
+	case LTE_CMD_IMEI_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n IMEI CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Request IMEI
+			driver_RequestImei();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state   = LTE_WAIT_IMEI_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n IMEI RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state   = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM Response
+	case LTE_WAIT_IMEI_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_IMEI_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Waiting right answer
+			driver_ExtractDigitString(lte.diagnostic.imei);
+			// print
+			sprintf(debug_buffer,"\r\n IMEI %s",lte.diagnostic.imei);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state   = LTE_NEXTCMD_IMEI_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state  = LTE_CMD_IMEI_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_IMEI_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_IMEI_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state   = LTE_CMD_ICCID_st;
+			}
+		break;
+
+
+	// Integrated Circuit Card ID
+	case LTE_CMD_ICCID_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n ICCID CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_RequestIccid();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state   = LTE_WAIT_ICCID_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n ICCID RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			// lte.machine.state = LTE_OUTOFSERVICE_st;
+			// Continue
+			lte.machine.state = LTE_NEXTCMD_ICCID_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM Response
+	case LTE_WAIT_ICCID_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_ICCID_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Waiting right answer
+			driver_ExtractDigitString(lte.diagnostic.iccid);
+			// print
+			sprintf(debug_buffer,"\r\n ICCID %s",lte.diagnostic.iccid);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_ICCID_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_ICCID_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_ICCID_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_ICCID_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state      = LTE_CMD_IMSI_st;
+			}
+		break;
+
+
+	// Get IMSI
+	case LTE_CMD_IMSI_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n IMSI CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_RequestImsi();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_IMSI_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n IMSI RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			// lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.state   = LTE_NEXTCMD_IMSI_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT SIM Response
+	case LTE_WAIT_IMSI_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_IMSI_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Waiting right answer
+			driver_ExtractDigitString(lte.diagnostic.imsi);
+			// print
+			sprintf(debug_buffer,"\r\n IMSI %s",lte.diagnostic.imsi);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state      = LTE_NEXTCMD_IMSI_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_IMSI_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_IMSI_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_IMSI_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			// lte.machine.state = LTE_CMD_URCPORT_st;
+			lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			}
+		break;
+
+/*
+	//
+	case LTE_CMD_URCPORT_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n URC PORT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_URCPortConfiguration();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_URCPORT_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n URC PORT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Response
+	case LTE_WAIT_URCPORT_st:
+
+		// actual state
+		lte.machine.state  = LTE_WAIT_URCPORT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n URC PORT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_URCPORT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_URCPORT_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_URCPORT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_URCPORT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_EXTENDED_st;
+			}
+		break;
+
+
+	// Network Registration Extended
+	case LTE_CMD_EXTENDED_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nNETWORK REG EXTENDED CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_NetworkRegistrationExtended();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_EXTENDED_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nEXTENDED RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Factory Configuration
+	case LTE_WAIT_EXTENDED_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_EXTENDED_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n EXTENDED OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_EXTENDED_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_EXTENDED_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_EXTENDED_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_EXTENDED_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_BAND_st;
+			}
+		break;
+
+
+	// GPRS Quality Of Service
+	case LTE_CMD_BAND_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n BAND CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_BandConfiguration();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_BAND_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n BAND RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Quality of Service
+	case LTE_WAIT_BAND_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_BAND_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+			lte.result = driver_ExtractBandConfiguration(strng1,strng2,strng3);
+			if(lte.result==1){
+				// print
+				sprintf(debug_buffer,"\r\n BAND %s TLE %s TDS %s",strng1,strng2,strng3);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_BAND_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_BAND_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_BAND_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_BAND_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_SCANSEQ_st;
+			}
+		break;
+
+
+	// GPRS Quality Of Service
+	case LTE_CMD_SCANSEQ_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n SCAN SEQ CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_NetworkScanSequence();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SCANSEQ_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n SCAN SEQ RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_SCANSEQ_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SCANSEQ_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SCANSEQ_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_SCANSEQ_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SCANSEQ_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SCANSEQ_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_SCANMODE_st;
+			}
+		break;
+
+
+	// GPRS Quality Of Service
+	case LTE_CMD_SCANMODE_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n SCAN MODE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_NetworkScanMode();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SCANMODE_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n SCAN MODE RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_SCANMODE_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SCANMODE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SCANMODE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_SCANMODE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SCANMODE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SCANMODE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			}
+		break;
+*/
+
+	// GSM Register status
+	case LTE_CMD_GSMSTATUS_st:
+
+
+		// Machine state timeout
+		if(lte.machine.stt_timeout < _NETWORKREADY_TIMEOUT_){
+			// print
+			sprintf(debug_buffer,"\r\nGSM STATUS CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_GsmRegisterStatus();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_GSMSTATUS_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nGSM STATUS TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT Register Status
+	case LTE_WAIT_GSMSTATUS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_GSMSTATUS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			success = driver_ExtractRegisterStatus(lte_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n GSM STATUS %s",lte_buffer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			if(strcmp(lte_buffer,"0")==0){
+				// machine status not GSM connected yet
+				lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+				// print
+				sprintf(debug_buffer,"\r\n NOT REGISTERED NOT SEARCHING NEW OP");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"NOT REGISTERED");
+				// Next State
+				lte.machine.state = LTE_DELAY_GSMSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				} // lte_buffer = 0
+
+			if(strcmp(lte_buffer,"1")==0){
+
+				// machine status not GSM connected yet
+				lte.machine.status |= LTE_STATUS_GSM_CONNECTED;
+				// print
+				sprintf(debug_buffer,"\r\n REGISTERED HOME NETWORK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"REGISTERED HOME");
+
+				// Technology selected
+				success = driver_ExtractNetworkRegistrationExtended(strng1,strng2,strng3);
+				// success
+				if(success == TRUE){
+					// cell location
+					strcpy(lte.diagnostic.cell_location,strng1);
+					// cell id
+					strcpy(lte.diagnostic.cell_id,strng2);
+					// technology
+					// GSM
+					if(strcmp(strng3,"0")==0){
+					  strcpy(lte.diagnostic.technology,"1G GSM");
+					  }
+					// UMTS
+					if(strcmp(strng3,"2")==0){
+					  strcpy(lte.diagnostic.technology,"3G UMTS");
+					  }
+					// EGPRS
+					if(strcmp(strng3,"3")==0){
+					  strcpy(lte.diagnostic.technology,"2G EDGE");
+					  }
+					// HSDPA
+					if(strcmp(strng3,"4")==0){
+					  strcpy(lte.diagnostic.technology,"3G HSDPA");
+					  }
+					// HSUPA
+					if(strcmp(strng3,"5")==0){
+					  strcpy(lte.diagnostic.technology,"3G HSUPA");
+					  }
+					// HSDPA & HSUPA
+					if(strcmp(strng3,"6")==0){
+					  strcpy(lte.diagnostic.technology,"3G H+");
+					  }
+					// LTE
+					if(strcmp(strng3,"7")==0){
+					  strcpy(lte.diagnostic.technology,"4G LTE");
+					  }
+
+					// print
+					sprintf(debug_buffer,"\r\nCELL LOCATION = %s\r\nCELL ID = %s\r\nTECHNOLOGY = %s",
+							lte.diagnostic.cell_location,lte.diagnostic.cell_id,lte.diagnostic.technology);
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+					} // result
+
+
+				// GSM Connected
+				lte.machine.status |= LTE_STATUS_GSM_CONNECTED;
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_GSMSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				} // lte_buffer = 1
+
+			if(strcmp(lte_buffer,"2")==0){
+				// print
+				sprintf(debug_buffer,"\r\n NOT REGISTERED SEARCHING NEW OP");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"SEARCHING");
+				// machine status not GSM connected yet
+				lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+				// Next State
+				lte.machine.state = LTE_DELAY_GSMSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(strcmp(lte_buffer,"3")==0){
+				// print
+				sprintf(debug_buffer,"\r\n DENIED");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"DENIED");
+				// machine status not GSM connected yet
+				lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+				// Start Again
+				lte.machine.state = LTE_OUTOFSERVICE_st;
+				lte.machine.timeout = 0;
+				}
+
+			if(strcmp(lte_buffer,"4")==0){
+				// machine status not GSM connected yet
+				lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+				// print
+				sprintf(debug_buffer,"\r\n UNKNOWN");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"UNKNOWN");
+				// Next State
+				lte.machine.state = LTE_DELAY_GSMSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(strcmp(lte_buffer,"5")==0){
+				// machine status GSM connected with roaming
+				lte.machine.status |= LTE_STATUS_GSM_CONNECTED;
+				// print
+				sprintf(debug_buffer,"\r\n REGISTERED ROAMING");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gsm,"ROAMING");
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_GSMSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			} // success
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_5_){
+			lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			}
+		break;
+
+	// GSM Register status
+	case LTE_DELAY_GSMSTATUS_st:
+
+		// Actual State
+		lte.machine.state = LTE_DELAY_GSMSTATUS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYREGISTERSTATUS_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_GSMSTATUS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_GSMSTATUS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_NETWORKINFO_st;
+			}
+		break;
+
+
+	// Network Information
+	case LTE_CMD_NETWORKINFO_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n NETWORK INFO CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_NetworkInformation();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_NETWORKINFO_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n NETWORK INFO RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			//lte.machine.state = LTE_NEXTCMD_NETWORKINFO_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Quality of Service
+	case LTE_WAIT_NETWORKINFO_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_NETWORKINFO_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+			success = driver_ExtractNetworkInfoAnswer(lte_buffer,strng1,strng2,strng3);
+			// lte.result = driver_ExtractOperationBand(lte_buffer);
+			if(success == TRUE){
+				// print
+				sprintf(debug_buffer,"\r\n TECHNOLOGY %s OPERATOR %s \r\nBAND %s CHANNEL %s",
+						lte_buffer,strng1,strng2,strng3);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.technology,lte_buffer);
+				strcpy(lte.diagnostic.band,strng2);
+				strcpy(lte.diagnostic.channel,strng3);
+
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_NETWORKINFO_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_15_){
+			lte.machine.state = LTE_CMD_NETWORKINFO_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_NETWORKINFO_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_NETWORKINFO_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_QOS_st;
+			}
+		break;
+
+
+	// GPRS Quality Of Service
+	case LTE_CMD_QOS_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n QoS CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_QualityOfSignal();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_QOS_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n QoS RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Quality of Service
+	case LTE_WAIT_QOS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_QOS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+			success  = driver_ExtractQoS(lte_buffer);
+			if(success==1){
+				// print
+				sprintf(debug_buffer,"\r\n RSSI %s",lte_buffer);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// copy value in string format
+				strcpy(lte.diagnostic.rssi,lte_buffer);
+				// aScii to signed integer
+				itmp = atoi(lte_buffer);
+				// RSSI to dBm
+				lte.connection.dBm = lte_Rssi2dBm(itmp);
+				// print
+				sprintf(lte.diagnostic.dBm,"%d",(int)lte.connection.dBm);
+
+				// print
+				sprintf(debug_buffer,"\r\n QoS %s dBm", lte.diagnostic.dBm);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_QOS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_QOS_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_QOS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_QOS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_GPRSSTATUS_st;
+			// lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			}
+		break;
+
+
+	// GPRS Register status
+	case LTE_CMD_GPRSSTATUS_st:
+
+		// Machine state timeout
+		if(lte.machine.stt_timeout < _NETWORKREADY_TIMEOUT_){
+			// print
+			sprintf(debug_buffer,"\r\nGPRS STATUS CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_GprsRegisterStatus();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_GPRSSTATUS_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nGPRS STATUS TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Go Back
+			lte.machine.state = LTE_CMD_GSMSTATUS_st;
+			lte.machine.stt_timeout = 0;
+			lte.machine.timeout     = 0;
+			}
+		break;
+
+	// WAIT Register Status
+	case LTE_WAIT_GPRSSTATUS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_GPRSSTATUS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+
+		// Answer ready
+		if(success==TRUE){
+
+			success = driver_ExtractRegisterStatus(lte_buffer);
+
+			// print
+			sprintf(debug_buffer,"\r\n GPRS STATUS %s",lte_buffer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			if(strcmp(lte_buffer,"0")==0){
+
+				lte.machine.status &= LTE_STATUS_GPRS_REGISTERED_MASK;
+
+				// print
+				sprintf(debug_buffer,"\r\n NOT REGISTERED");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gprs,"NOT REGISTERED");
+				// Next State
+				lte.machine.state = LTE_DELAY_GPRSSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			if(strcmp(lte_buffer,"1")==0){
+
+				lte.machine.status |= LTE_STATUS_GPRS_REGISTERED;
+
+				// print
+				strcpy(debug_buffer,"\r\n REGISTERED HOME NETWORK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				//
+				strcpy(lte.diagnostic.gprs,"REGISTERED HOME");
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_GPRSSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			if(strcmp(lte_buffer,"2")==0){
+
+				lte.machine.status &= LTE_STATUS_GPRS_REGISTERED_MASK;
+
+				// print
+				strcpy(debug_buffer,"\r\n NOT REGISTERED");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gprs,"SEARCHING");
+				// Next State
+				lte.machine.state = LTE_DELAY_GPRSSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			if(strcmp(lte_buffer,"3")==0){
+
+				lte.machine.status &= LTE_STATUS_GPRS_REGISTERED_MASK;
+
+				// print
+				strcpy(debug_buffer,"\r\n DENIED");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gprs,"DENIED");
+				// machine status not GSM connected yet
+				lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+				// Change SIM Card and Start Again
+				lte.machine.state = LTE_OUTOFSERVICE_st;
+				lte.machine.stt_timeout = 0;
+				lte.machine.timeout = 0;
+				}
+			if(strcmp(lte_buffer,"4")==0){
+				// print
+				strcpy(debug_buffer,"\r\n UNKNOWN");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gprs,"UNKNOWN");
+				// Next State
+				// lte.machine.state = LTE_DELAY_GPRSSTATUS_st;
+				lte.machine.state = LTE_NEXTCMD_GPRSSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			if(strcmp(lte_buffer,"5")==0){
+
+				lte.machine.status |= LTE_STATUS_GPRS_REGISTERED;
+
+				// print
+				strcpy(debug_buffer,"\r\n REGISTERED ROAMING");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				strcpy(lte.diagnostic.gprs,"REGISTERED ROAMING");
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_GPRSSTATUS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			} //success
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_GPRSSTATUS_st;
+			}
+		break;
+
+	// GSM Register status
+	case LTE_DELAY_GPRSSTATUS_st:
+
+		// Actual State
+		lte.machine.state = LTE_DELAY_GPRSSTATUS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYREGISTERSTATUS_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_GPRSSTATUS_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_GPRSSTATUS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_GPRSSTATUS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_OPERATORFORMAT_st;
+			}
+		break;
+
+
+	case LTE_CMD_OPERATORFORMAT_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nOPERATOR FORMAT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_GprsOperatorFormat();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_OPERATORFORMAT_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nOPERATOR FORMAT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_OPERATORFORMAT_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_OPERATORFORMAT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n OPERATOR FORMAT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_OPERATORFORMAT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_OPERATORFORMAT_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_OPERATORFORMAT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_OPERATORFORMAT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_CURRENTOPERATOR_st;
+			}
+		break;
+
+
+	case LTE_CMD_CURRENTOPERATOR_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCURRENT OPERATOR CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_GprsCurrentOperator();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CURRENTOPERATOR_st;
+			lte.machine.timeout = 0;
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nCURRENT OPERATOR RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout    = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT Bearer
+	case LTE_WAIT_CURRENTOPERATOR_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CURRENTOPERATOR_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Operator Configuration
+			driver_ExtractOperatorName(lte.diagnostic.operator_code);
+			// print
+			sprintf(debug_buffer,"\r\n CURRENT OPERATOR %s",lte.diagnostic.operator_code);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Operator Configuration
+			lte_OperatorConfiguration(lte.diagnostic.operator_code,lte.diagnostic.apn,lte.diagnostic.user,lte.diagnostic.pass);
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_CURRENTOPERATOR_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_30_){
+			lte.machine.state = LTE_CMD_CURRENTOPERATOR_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_CURRENTOPERATOR_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CURRENTOPERATOR_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_CONFIGURECONTEXT_st;
+			}
+		break;
+
+
+	// Define TCP/IP Context
+	case LTE_CMD_CONFIGURECONTEXT_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE CONTEXT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// DEBUG
+			strcpy(lte.diagnostic.apn,"iot.claro.com.ar");
+
+			sprintf(debug_buffer,"\r\nAPN %s",lte.diagnostic.apn);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure Context
+			driver_ConfigureContext(lte.diagnostic.apn);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CONFIGURECONTEXT_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE CONTEXT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_CONFIGURECONTEXT_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CONFIGURECONTEXT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n CONTEXT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_CONFIGURECONTEXT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_CONFIGURECONTEXT_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_CONFIGURECONTEXT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CONFIGURECONTEXT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_CFGHTTPCONTEXT_st;
+			}
+		break;
+
+
+	// Define HTTP Context
+	case LTE_CMD_CFGHTTPCONTEXT_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP CONTEXT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure HTTP Context
+			driver_HttpConfigContext();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CFGHTTPCONTEXT_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP CONTEXT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_CFGHTTPCONTEXT_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CFGHTTPCONTEXT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP CONTEXT CFG OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_CFGHTTPCONTEXT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_CFGHTTPCONTEXT_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_CFGHTTPCONTEXT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CFGHTTPCONTEXT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_CFGHTTPRESPONSE_st;
+			}
+		break;
+
+
+	// Define HTTP Context
+	case LTE_CMD_CFGHTTPRESPONSE_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP RESPONSE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure HTTP Context
+			driver_HttpConfigContext();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CFGHTTPRESPONSE_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP RESPONSE RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_CFGHTTPRESPONSE_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CFGHTTPRESPONSE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP RESPONSE CFG OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_CFGHTTPRESPONSE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_CFGHTTPRESPONSE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_CFGHTTPRESPONSE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CFGHTTPRESPONSE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_CFGHTTPREQUEST_st;
+			}
+		break;
+
+
+	// Define HTTP Request Header Configuration
+	case LTE_CMD_CFGHTTPREQUEST_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP REQUEST CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure HTTP Context
+			driver_HttpRequestConfig();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CFGHTTPREQUEST_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE HTTP REQUEST RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_CFGHTTPREQUEST_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CFGHTTPREQUEST_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP REQUEST CFG OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_CFGHTTPREQUEST_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_CFGHTTPREQUEST_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_CFGHTTPREQUEST_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CFGHTTPREQUEST_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CMD_ACTIVATECONTEXT_st;
+			}
+		break;
+
+
+	// ACTIVATE TCP/IP CONTEXT
+	case LTE_CMD_ACTIVATECONTEXT_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nACTIVATE CONTEXT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Activate Context
+			driver_ActivateContext();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_ACTIVATECONTEXT_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nACTIVATE CONTEXT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Register Status
+	case LTE_WAIT_ACTIVATECONTEXT_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_ACTIVATECONTEXT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Diagnostic
+			strcpy(lte.diagnostic.packet_context,"ACTIVATED");
+			// print
+			sprintf(debug_buffer,"\r\n ACTIVATE CONTEXT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_ACTIVATECONTEXT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			break;
+			}
+
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// Diagnostic
+			strcpy(lte.diagnostic.packet_context,"ERROR");
+			// print
+			sprintf(debug_buffer,"\r\n ACTIVATE CONTEXT ERROR");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state =  LTE_CMD_DEACTIVATE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			break;
+			}
+
+		if(lte.machine.timeout>_ACTIVATION_TIMEOUT_){
+			lte.machine.state = LTE_CMD_ACTIVATECONTEXT_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_ACTIVATECONTEXT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_ACTIVATECONTEXT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_QUERYCONTEXT_st;
+			}
+			break;
+
+
+	// QUERY CONTEXT
+	case LTE_CMD_QUERYCONTEXT_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nQUERY CONTEXT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Activate Context
+			driver_QueryContextStatus();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_QUERYCONTEXT_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nQUERY CONTEXT RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			// No Module Reset
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_QUERYCONTEXT_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_QUERYCONTEXT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n QUERY CONTEXT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Next State
+			lte.machine.state = LTE_EXTRACT_QUERYCONTEXT_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_QUERYCONTEXT_st;
+			}
+		break;
+
+
+	// WAIT
+	case LTE_EXTRACT_QUERYCONTEXT_st:
+
+		// actual state
+		lte.machine.state = LTE_EXTRACT_QUERYCONTEXT_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("+QIACT:");
+		// Answer ready
+		if(success==TRUE){
+
+			success = driver_ExtractContextStatus(lte_buffer);
+
+			// Answer ready
+			if((success==TRUE)&&(lte_buffer[0] == '1')){
+					// Diagnostic
+					strcpy(lte.diagnostic.packet_context,"ACTIVATED");
+					// print
+					sprintf(debug_buffer,"\r\n QUERY CONTEXT OK");
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+					// Next State
+					lte.machine.state = LTE_NEXTCMD_QUERYCONTEXT_st;
+					lte.machine.cmdretries = 0;
+					lte.machine.timeout = 0;
+
+					}else{
+					// Diagnostic
+					strcpy(lte.diagnostic.packet_context,"ERROR");
+					// print
+					sprintf(debug_buffer,"\r\n QUERY CONTEXT ERROR");
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+					// Next State
+					lte.machine.state = LTE_CMD_DEACTIVATE_st;
+					lte.machine.cmdretries = 0;
+					lte.machine.timeout = 0;
+
+					}
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_30_){
+			// print
+			sprintf(debug_buffer,"\r\n QUERY CONTEXT TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Next State
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+
+	// Time between commands
+	case LTE_NEXTCMD_QUERYCONTEXT_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_QUERYCONTEXT_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+
+			////////////////////////////////////////////
+			// ACTIVATE GPS
+			lte.machine.status     |= LTE_STATUS_ACTIVATED;
+			////////////////////////////////////////////
+
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_SSLVERSION_st;
+			}
+			break;
+
+
+
+	// Define SSL Version
+	case LTE_CMD_SSLVERSION_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL VERSION CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure SSL Version
+			driver_SslVersion();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SSLVERSION_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL VERSION EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_SSLVERSION_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SSLVERSION_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SSL VERSION OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SSLVERSION_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SSLVERSION_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SSLVERSION_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SSLVERSION_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state      = LTE_CMD_SSLSUITE_st;
+			}
+		break;
+
+
+	// Define SSL Suite
+	case LTE_CMD_SSLSUITE_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL SUITE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure SSL Suite
+			driver_SslCipherSuite();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state   = LTE_WAIT_SSLSUITE_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL SUITE CMD EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state      = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout    = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_SSLSUITE_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SSLSUITE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SSL SUITE OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state      = LTE_NEXTCMD_SSLSUITE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SSLSUITE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SSLSUITE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SSLSUITE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state      = LTE_CMD_SSLLEVEL_st;
+			}
+		break;
+
+
+	// Define SSL Level
+	case LTE_CMD_SSLLEVEL_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL LEVEL CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure SSL Level
+			driver_SslSecLevel();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state   = LTE_WAIT_SSLLEVEL_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nCONFIGURE SSL LEVEL CMD EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state      = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout    = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_SSLLEVEL_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SSLLEVEL_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SSL LEVEL OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SSLLEVEL_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SSLLEVEL_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SSLLEVEL_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SSLLEVEL_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state      = LTE_CMD_LOCALIP_st;
+			}
+		break;
+
+
+
+	// DeActivate GPRS Context
+	case LTE_CMD_DEACTIVATE_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n DEACTIVATE CONTEXT CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_DeActivateContext();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n DEACTIVATE TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT APN
+	case LTE_WAIT_DEACTIVATE_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_DEACTIVATE_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Diagnostic
+			strcpy(lte.diagnostic.packet_context,"ERROR");
+			// print
+			sprintf(debug_buffer,"\r\n DEACTIVATE OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_DEACTIVATE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_DEACTIVATION_TIMEOUT_){
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_DEACTIVATE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_DEACTIVATE_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// Status
+			lte.machine.status &= LTE_STATUS_GSM_CONNECTED_MASK;
+			lte.machine.status &= LTE_STATUS_GPRS_REGISTERED_MASK;
+			lte.machine.status &= LTE_STATUS_ACTIVATED_MASK;
+			// Start Again with NO RESET
+			lte.machine.state =  LTE_CMD_SIM_st;
+			}
+		break;
+
+
+	// Local IP
+	case LTE_CMD_LOCALIP_st:
+
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n LOCAL IP CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Get Local IP command
+			driver_QueryLocalIP();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_LOCALIP_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n LOCAL IP TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			strcpy(lte.diagnostic.local_address,"ERROR");
+			// Continue
+			lte.machine.state = LTE_QUERYOROPEN_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT LOCAL IP
+	case LTE_WAIT_LOCALIP_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_LOCALIP_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Local IP
+			driver_GetLocalIP(lte_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n LOCALIP %s",lte_buffer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.local_address,lte_buffer);
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_LOCALIP_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_5_){
+			lte.machine.state = LTE_CMD_LOCALIP_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_LOCALIP_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_LOCALIP_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state =  LTE_CMD_DNSCFG_st;
+			}
+		break;
+
+
+	case LTE_CMD_DNSCFG_st:
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+
+			// Read Configuration again before connection
+			config_RestoreLteConfiguration();
+
+			lte_cfg.dnspri_cfg[15] = '\0';
+			lte_cfg.dnssec_cfg[15] = '\0';
+			// print
+			sprintf(debug_buffer,"\r\n DNS CFG CMD - PRI %s - SEC %s",lte_cfg.dnspri_cfg,lte_cfg.dnssec_cfg);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// DNS configuration
+			driver_DnsCfg("1",lte_cfg.dnspri_cfg,lte_cfg.dnssec_cfg);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_DNSCFG_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n DNS CFG RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Answer
+	case LTE_WAIT_DNSCFG_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_DNSCFG_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_QUERYOROPEN_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_DNSCFG_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_5_){
+			lte.machine.state = LTE_CMD_DNSCFG_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_DNSCFG_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_DNSCFG_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_QUERYOROPEN_st;
+			}
+		break;
+
+
+	// Time between commands
+	case LTE_QUERYOROPEN_st:
+
+		// Read Configuration again before connection
+		config_RestoreLteConfiguration();
+
+		// DNS Mode
+		strcpy(strng1,lte_cfg.dnsmode_cfg);
+		strlwr(strng1);
+		strcpy(lte.diagnostic.dnsmode,strng1);
+
+		// Show Configuration
+		// lte_ShowConfiguration();
+		sprintf(debug_buffer,"\r\n DNS MODE %s",lte.diagnostic.dnsmode);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+
+		strcpy(strng1,lte_cfg.checktime_cfg);
+		lte.connection.checkstatus_limit = atoi(strng1);
+		lte.connection.checkstatus_limit *= 100;
+
+		strcpy(strng1,lte_cfg.connectiontimeout_cfg);
+		lte.connection.close_limit = atoi(strng1);
+		lte.connection.close_limit *= 100;
+
+		// print
+		sprintf(debug_buffer,"\r\n CHECK STATUS LIMIT %d",(int)lte.connection.checkstatus_limit);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+		// print
+		sprintf(debug_buffer,"\r\n CLOSE CONNECTION LIMIT %d",(int)lte.connection.close_limit);
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+
+		// Reset Module
+		//if(lte.connect.connection_timeout > (lte.connectiontimeout_limit*3)){
+		//	lte.machine.state = LTE_OUTOFSERVICE_st;
+		//	break;
+		//	}
+
+		// DEBUG
+		// remote server IP address
+		// strcpy(lte.serveripaddress,"208.78.220.200");
+		// strcpy(lte.serverportaddress,"1111");
+		//  lte.machine.state = LTE_CMD_OPENCONNECTION_st;
+
+		// DEBUG
+		// remote DIGI server IP address
+		//strcpy(lte.serveripaddress,"52.43.121.77");
+		//strcpy(lte.serverportaddress,"9001");
+		//lte.machine.state = LTE_CMD_OPENCONNECTION_st;
+
+		// DEBUG
+		strcpy(lte_cfg.response_limit_cfg,"60");
+
+
+		if(lte.connection.message_flag !=0 ){
+
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// reset new message flag
+			lte.connection.message_flag = 0;
+			lte.machine.state = LTE_CMD_HTTPURL_st;
+
+		}else{
+
+			// lte.machine.status   = LTE_STATUS_SUCCESS;
+			// lte.machine.status  |= LTE_STATUS_GPS_UPDATE;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			// lte.machine.state    =  LTE_CMD_HTTPGET_st;
+			// lte.machine.state    =  LTE_CMD_HTTPURL_st;
+			lte.machine.state       = LTE_GPS_UPDATE_st;
+
+		}
+
+		/*
+		////////////////////////////////////////////////////////////////////
+		// DNS or IP
+		if(strncmp(lte.diagnostic.dnsmode,"si",2)==0){
+			// remote server domain address
+			strcpy(lte.diagnostic.remote_domainname,lte_cfg.dnsserver_cfg);
+			strcpy(lte.diagnostic.remote_port,lte_cfg.port_cfg);
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			}else{
+			// remote server IP address
+			strcpy(lte.diagnostic.remote_address,lte_cfg.ip_cfg);
+			strcpy(lte.diagnostic.remote_port,lte_cfg.port_cfg);
+			// lte.machine.state = LTE_CMD_OPENCONNECTION_st;
+			lte.machine.state = LTE_CMD_HTTPURL_st;
+			}
+		 */
+
+		break;
+
+
+	// Check IP by Domain Name
+	case LTE_CMD_IPBYDNS_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n IPBYDNS CMD - DNS %s",lte_cfg.dnsserver_cfg);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.remote_domainname,lte_cfg.dnsserver_cfg);
+			// Query DNS command
+			driver_GetIpByDNS("1",lte.diagnostic.remote_domainname);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_IPBYDNS_st;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n IPBYDNS RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	case LTE_WAIT_IPBYDNS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_IPBYDNS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n IPBYDNS ERROR");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			lte.machine.timeout = 0;
+			}
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n IPBYDNS OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_EXTRACT_IPBYDNS_st;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.stt_timeout > _QUERYIPANSWER_TIMEOUT_){
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			}
+		break;
+
+	case LTE_QIURC_IPBYDNS_st:
+
+		// actual state
+		lte.machine.state = LTE_QIURC_IPBYDNS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("+QIURC:");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n QIURC ARRIVED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_DELAY_IPBYDNS_st;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.stt_timeout > _QUERYIPANSWER_TIMEOUT_){
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			}
+		break;
+
+	case LTE_DELAY_IPBYDNS_st:
+		// Actual State
+		lte.machine.state = LTE_DELAY_IPBYDNS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYDNSBYIPQIURC_TIMEOUT_){
+		  lte.machine.timeout = 0;
+		  lte.machine.state = LTE_EXTRACT_IPBYDNS_st;
+		  }
+		break;
+
+	case LTE_EXTRACT_IPBYDNS_st:
+
+		// actual state
+		lte.machine.state = LTE_EXTRACT_IPBYDNS_st;
+		// Extract
+		success = driver_ExtractIPDNSAddress(lte_buffer);
+		// Host IP
+		if(success == 1){
+			strcpy(lte.diagnostic.remote_address,lte_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n IP extract result OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n %s %s", lte.diagnostic.remote_domainname, lte.diagnostic.remote_address);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// actual state
+			lte.machine.state = LTE_NEXTCMD_IPBYDNS_st;
+			// Waiting correct answer
+			}
+		// Error
+		if(success == 2){
+			// print
+			sprintf(debug_buffer,"\r\n IP extract result ERROR");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n ERROR %s",lte_buffer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Check error result
+			if(strcmp(lte_buffer,"0")==0){
+			  // no error
+			  lte.machine.state = LTE_EXTRACT_IPHOST_st;
+			  }else{
+			  // error - query ip cmd again
+			  lte.machine.state = LTE_CMD_IPBYDNS_st;
+			  }
+			// Waiting correct answer
+			}
+
+		if(lte.machine.stt_timeout > _QUERYIPANSWER_TIMEOUT_){
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			}
+		break;
+
+	case LTE_EXTRACT_IPHOST_st:
+
+		// actual state
+		lte.machine.state = LTE_EXTRACT_IPHOST_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("dnsgip\",\"");
+		// Answer ready
+		if(success==TRUE){
+			// Extract
+			success = driver_ExtractIPHostAddress(lte_buffer);
+			// Host IP
+			if(success == 1){
+				strcpy(lte.diagnostic.remote_address,lte_buffer);
+				// print
+				sprintf(debug_buffer,"\r\n IP extract result OK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\n %s %s",lte.diagnostic.remote_domainname, lte.diagnostic.remote_address);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// actual state
+				lte.machine.state = LTE_NEXTCMD_IPBYDNS_st;
+				}
+			} // success
+
+		if(lte.machine.stt_timeout > _QUERYIPANSWER_TIMEOUT_){
+			lte.machine.state = LTE_CMD_IPBYDNS_st;
+			}
+		break;
+
+	case LTE_NEXTCMD_IPBYDNS_st:
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_IPBYDNS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_OPENCONNECTION_st;
+			}
+		break;
+
+
+	// Define HTTP Context
+	case LTE_CMD_HTTPURL_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+
+			// URL length
+			tmp1 = strlen((char*)lte.connection.url);
+			sprintf(strng1,"%d",(int)tmp1);
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP URL CMD - LENGTH %s - TIMEOUT %s",strng1,lte_cfg.response_limit_cfg);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure HTTP URL Length and Timeout
+			driver_HttpUrlLength(strng1,lte_cfg.response_limit_cfg);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_INPUT_HTTPURL_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP URL CMD RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// INPUT URL
+	case LTE_INPUT_HTTPURL_st:
+
+		// actual state
+		lte.machine.state = LTE_INPUT_HTTPURL_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("CONNECT");
+		// Answer ready
+		if(success==TRUE){
+
+			// print
+			sprintf(debug_buffer,"\r\n URL CONNECT - %s",lte.connection.url);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Configure HTTP URL String
+			driver_HttpUrlString((char*)lte.connection.url);
+
+			// Next State
+			lte.machine.state = LTE_WAIT_HTTPURL_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_15_){
+			lte.machine.state = LTE_CMD_HTTPURL_st;
+			}
+		break;
+
+
+	// WAIT
+	case LTE_WAIT_HTTPURL_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_HTTPURL_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP URL OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_HTTPURL_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_15_){
+			lte.machine.state = LTE_CMD_HTTPURL_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_HTTPURL_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_HTTPURL_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+
+			// ERROR -> GO BACK
+			lte.machine.state = LTE_GPS_UPDATE_st;
+			// POST
+			if(lte.connection.method == POST_HTTP_METHOD){
+				lte.machine.state =  LTE_CMD_HTTPPOST_st;
+				}
+			// GET
+			if(lte.connection.method == GET_HTTP_METHOD){
+				lte.machine.state =  LTE_CMD_HTTPGET_st;
+				}
+			}
+
+		break;
+
+
+	// HTTP GET
+	case LTE_CMD_HTTPGET_st:
+
+		// clear SUCCESS Flag
+		lte.machine.status    &= LTE_STATUS_SUCCESS_MASK;
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP GET CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// HTTP GET with Timeout
+			driver_HttpGet(lte_cfg.response_limit_cfg);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_HTTPGET_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP URL CMD RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_HTTPGET_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_HTTPGET_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP GET OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_RESPONSE_HTTPGET_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_5_){
+			lte.machine.state = LTE_CMD_HTTPGET_st;
+			}
+		break;
+
+	// RESPONSE
+	case LTE_RESPONSE_HTTPGET_st:
+
+		strcpy(strng1,lte_cfg.response_limit_cfg);
+	    lte.connection.response_limit  = atoi(strng1);
+	    lte.connection.response_limit *= 100;
+
+		// actual state
+		lte.machine.state = LTE_RESPONSE_HTTPGET_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("+QHTTPGET:");
+		// Answer ready
+		if(success==TRUE){
+			success = driver_IsNewLineReceived();
+			if(success==TRUE){
+				// print
+				sprintf(debug_buffer,"\r\n HTTP GET RESPONSE OK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_HTTPGET_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout    = 0;
+				}
+			}
+
+		if(lte.machine.timeout > lte.connection.response_limit){
+			lte.machine.state = LTE_CMD_HTTPGET_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_HTTPGET_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_HTTPGET_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state =  LTE_CMD_HTTPREAD_st;
+			}
+		break;
+
+
+	// HTTP READ
+	case LTE_CMD_HTTPREAD_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP READ CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// HTTP GET with Timeout
+			driver_HttpRead(lte_cfg.response_limit_cfg);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_HTTPREAD_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP URL CMD RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+
+	// WAIT
+	case LTE_WAIT_HTTPREAD_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_HTTPREAD_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("CONNECT");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n HTTP READ OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// reset buffer length
+			lte.connection.buffer_length=0;
+			// Next State
+			lte.machine.state = LTE_RESPONSE_HTTPREAD_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_HTTPREAD_st;
+			}
+		break;
+
+	// RESPONSE
+	case LTE_RESPONSE_HTTPREAD_st:
+
+		strcpy(strng1,lte_cfg.response_limit_cfg);
+	    lte.connection.response_limit  = atoi(strng1);
+	    lte.connection.response_limit *= 100;
+
+		// actual state
+		lte.machine.state = LTE_RESPONSE_HTTPREAD_st;
+
+		/*
+		// Waiting correct answer
+		success = driver_CheckForAnswerAndLength("+QHTTPREAD:",&lte.connection.buffer_length);
+
+		// Answer ready
+		if(success==TRUE){
+
+			success = driver_IsNewLineReceived();
+			if(success==TRUE){
+
+				http_p = daqws_GetPointer();
+
+				http_p->body_length = driver_ExtractHttpResponse(http_p->body);
+
+				// lte.connection.buffer_length = driver_ExtractHttpResponse(lte.connection.buffer);
+				// lte.connection.buffer_length = driver_ExtractHttpResponse(config_buffer);
+
+				// print
+				sprintf(debug_buffer,"\r\n RESPONSE LENGTH %d", (int)lte.connection.buffer_length);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// reset byte counter
+				lte.machine.tmp = 0;
+
+				// Response Flag
+				daqws_SetHttpResponseData();
+
+				// Next State
+				// lte.machine.state = LTE_PRINT_HTTPREAD_st;
+				lte.machine.state = LTE_NEXTCMD_HTTPREAD_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			}
+		 */
+
+		http_p = daqws_GetPointer();
+
+		// Waiting correct answer
+		success = driver_CheckForAnswerAndStore((uint8_t*)http_p->body,&http_p->body_length,"+QHTTPREAD:");
+
+		// Answer ready
+		if((lte.machine.timeout %200) == 0){
+			// print
+			sprintf(debug_buffer,"\r\n BODY LENGTH %d", (int)http_p->body_length);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			}
+
+		// Answer ready
+		if(success==TRUE){
+
+			// print
+			sprintf(debug_buffer,"\r\n RESPONSE LENGTH %d", (int)http_p->body_length);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// reset byte counter
+			lte.machine.tmp = 0;
+
+			// Response Flag
+			daqws_SetHttpResponseData();
+
+			// Next State
+			// lte.machine.state = LTE_PRINT_HTTPREAD_st;
+			lte.machine.state = LTE_NEXTCMD_HTTPREAD_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout > lte.connection.response_limit){
+			// print
+			sprintf(debug_buffer,"\r\n RESPONSE TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.machine.state = LTE_NEXTCMD_HTTPREAD_st;
+			}
+
+		break;
+
+	// Time between commands
+	case LTE_PRINT_HTTPREAD_st:
+
+		// Actual State
+		lte.machine.state = LTE_PRINT_HTTPREAD_st;
+		// Wait time between commands
+		if(lte.machine.timeout > 15){
+			// print
+			strncpy(debug_buffer,(char*)&lte.connection.buffer[lte.machine.tmp],64);
+			// strncpy(debug_buffer,&config_buffer[lte.machine.tmp],64);
+			debug_buffer[64] = '\0';
+			strcat(debug_buffer,"\r\n");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			lte.machine.timeout = 0;
+			lte.machine.tmp    += 64;
+			}
+
+		// Wait time between commands
+		if(lte.machine.tmp >= lte.connection.buffer_length){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state =  LTE_NEXTCMD_HTTPREAD_st;
+			}
+
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_HTTPREAD_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_HTTPREAD_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+
+			////////////////////////////////////////////////
+			// daqconfig_XMLParser(lte.connection.buffer);
+			////////////////////////////////////////////////
+
+			// lte.machine.status     = LTE_STATUS_SUCCESS;
+			lte.machine.status     |= LTE_STATUS_GPS_UPDATE;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			// lte.machine.state   =  LTE_CMD_HTTPGET_st;
+			// lte.machine.state   =  LTE_CMD_HTTPURL_st;
+			lte.machine.state = LTE_GPS_UPDATE_st;
+			}
+		break;
+
+
+	// Time between commands
+	case LTE_GPS_UPDATE_st:
+
+		// Actual State
+		lte.machine.state   = LTE_GPS_UPDATE_st;
+		// LTE status
+		lte.machine.status |= LTE_STATUS_GPS_UPDATE;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			// Reset LTE status
+			lte.machine.status    &= LTE_STATUS_GPS_UPDATE_MASK;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			// lte.machine.state   =  LTE_CMD_HTTPGET_st;
+			// lte.machine.state   =  LTE_CMD_HTTPURL_st;
+			lte.machine.state = LTE_CMD_QUERYCONTEXT_st;
+			}
+
+		// Airplane command
+		if(lte.machine.command == LTE_CMMND_AIRPLANE){
+			lte.machine.status    &= LTE_STATUS_GPS_UPDATE_MASK;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			lte.machine.state = LTE_CMD_AIRPLANEMODE_st;
+			}
+		break;
+
+
+
+	// HTTP POST
+	case LTE_CMD_HTTPPOST_st:
+
+		// clear SUCCESS Flag
+		lte.machine.status    &= LTE_STATUS_SUCCESS_MASK;
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP POST CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Headers and body length
+			lte.connection.buffer_length = strlen((char*)lte.connection.buffer);
+			sprintf(strng1,"%d",(int)lte.connection.buffer_length);
+
+			// print
+			sprintf(debug_buffer,"\r\nMESSAGE LENGTH %s",strng1);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(strng2,"60");
+			strcpy(strng3,"80");
+			// HTTP POST with data length, input time, response time
+			driver_HttpPost(strng1,strng2,strng3);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_HTTPPOST_st;
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\nHTTP URL CMD RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+		// WAIT
+		case LTE_WAIT_HTTPPOST_st:
+
+			// actual state
+			lte.machine.state = LTE_WAIT_HTTPPOST_st;
+			// Waiting correct answer
+			success = driver_CheckForAnswer("CONNECT");
+			// Answer ready
+			if(success==TRUE){
+				// print
+				sprintf(debug_buffer,"\r\n HTTP POST CONNECT");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// Next State
+				lte.machine.state = LTE_INPUT_HTTPPOST_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(lte.machine.timeout > 6000){
+				lte.machine.state = LTE_CMD_HTTPPOST_st;
+				lte.machine.cmdretries++;
+				lte.machine.timeout = 0;
+				}
+			break;
+
+
+		// INPUT HEADER AND BODY
+		case LTE_INPUT_HTTPPOST_st:
+
+			// actual state
+			lte.machine.state = LTE_INPUT_HTTPPOST_st;
+
+			itmp = strlen((char*)lte.connection.buffer);
+
+			// print
+			sprintf((char*)debug_buffer,"\r\n HTTP BODY INPUT %d %d ",(int)itmp,(int)lte.connection.buffer_length);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Send HTTP Header and Body
+			result = driver_HttpBodyInput(lte.connection.buffer,lte.connection.buffer_length);
+
+			// print
+			sprintf(debug_buffer,"\r\n SENT %d BYTES",(int)result);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// next state
+			lte.machine.state = LTE_DELAY_HTTPPOST_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+
+			break;
+
+
+		// INPUT HEADER AND BODY
+		case LTE_DELAY_HTTPPOST_st:
+
+			lte.machine.state = LTE_DELAY_HTTPPOST_st;
+			if(lte.machine.timeout > 300){
+				lte.machine.state = LTE_WINPUT_HTTPPOST_st;
+				lte.machine.cmdretries++;
+				lte.machine.timeout = 0;
+				}
+
+			break;
+
+
+		// INPUT HEADER AND BODY
+		case LTE_WINPUT_HTTPPOST_st:
+
+			// actual state
+			lte.machine.state = LTE_WINPUT_HTTPPOST_st;
+
+			strcpy(strng1,lte_cfg.response_limit_cfg);
+			lte.connection.response_limit  = atoi(strng1);
+			lte.connection.response_limit *= 100;
+
+			// Header and Body were sent
+			success = driver_CheckForAnswer("OK");
+			// Answer ready
+			if(success==TRUE){
+				// print
+				sprintf(debug_buffer,"\r\n INPUT OK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// Next State
+				lte.machine.state = LTE_RESPONSE_HTTPPOST_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(lte.machine.timeout > lte.connection.response_limit){
+				lte.machine.state = LTE_CMD_HTTPPOST_st;
+				lte.machine.cmdretries++;
+				lte.machine.timeout = 0;
+				}
+
+			break;
+
+
+		// POST RESPONSE
+		case LTE_RESPONSE_HTTPPOST_st:
+
+			strcpy(strng1,lte_cfg.response_limit_cfg);
+			lte.connection.response_limit  = atoi(strng1);
+			lte.connection.response_limit *= 100;
+
+			// actual state
+			lte.machine.state = LTE_RESPONSE_HTTPPOST_st;
+			// Waiting correct answer
+			success = driver_CheckForAnswer("+QHTTPPOST:");
+			// Answer ready
+			if(success==TRUE){
+				success = driver_IsNewLineReceived();
+				if(success==TRUE){
+
+					// Error, Http Code, Http Body Length
+					driver_ExtractHttpPostResponse(&tmp1, &tmp2, &tmp3);
+
+					// Set HTTP Response Code
+					daqws_SetHttpResponseCode(tmp2);
+
+					// print
+					sprintf(debug_buffer,"\r\nHTTP POST RESPONSE\r\n Error %d\r\n HttpCode %d\r\n HttpLength %d",(int)tmp1,(int)tmp2,(int)tmp3);
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+
+					// HTTP Code and Response Length
+					if((tmp2 == 200)&&(tmp3<8192)){
+						// Next State
+						lte.machine.state = LTE_NEXTCMD_HTTPPOST_st;
+						lte.machine.cmdretries = 0;
+						lte.machine.timeout    = 0;
+						}else{
+						lte.machine.state = LTE_GPS_UPDATE_st;
+						lte.machine.cmdretries = 0;
+						lte.machine.timeout    = 0;
+						}
+
+					}
+				}
+
+			if(lte.machine.timeout > lte.connection.response_limit){
+				lte.machine.state = LTE_CMD_HTTPPOST_st;
+				}
+			break;
+
+
+		// Time between commands
+		case LTE_NEXTCMD_HTTPPOST_st:
+
+			// Actual State
+			lte.machine.state = LTE_NEXTCMD_HTTPPOST_st;
+			// Wait time between commands
+			if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				lte.machine.state =  LTE_CMD_HTTPREAD_st;
+				}
+			break;
+
+
+
+
+
+
+
+
+
+	// Open Connection with server
+	case LTE_CMD_OPENCONNECTION_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+
+			// Show Configuration
+			// print
+			sprintf(debug_buffer,"\r\n OPEN CONNECTION CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// print
+			sprintf(debug_buffer,"\r\nPROT TCP\r\nIP %s\r\nPORT %s",lte.diagnostic.remote_address,lte.diagnostic.remote_port);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Open Connection command
+			driver_StartUpConnection("TCP",lte.diagnostic.remote_address,lte.diagnostic.remote_port);
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_OPENCONNECTION_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n OPEN CONNECTION RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Go Back
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT OPEN CONNECTION
+	case LTE_WAIT_OPENCONNECTION_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_OPENCONNECTION_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n OPEN CONNECTION FORMAT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.connection,"OPENING");
+
+			// Next State
+			lte.machine.state = LTE_RESPONSE_OPENCONNECTION_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			break;
+			} // success
+
+		// Own operator register
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n OPEN CONNECTION FORMAT ERROR");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.connection,"ERROR");
+			// Go Back
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			break;
+			} // error
+
+		if(lte.machine.timeout > _OPENCONNECTION_TIMEOUT_){
+			lte.machine.state = LTE_CMD_OPENCONNECTION_st;
+			}
+		break;
+
+	case LTE_RESPONSE_OPENCONNECTION_st:
+
+		// actual state
+		lte.machine.state = LTE_RESPONSE_OPENCONNECTION_st;
+		// Waiting correct answer
+		success = driver_CheckForAnswer("+QIOPEN:");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n CONNECT OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			strcpy(lte.diagnostic.connection,"OPENNED");
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_OPENCONNECTION_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			}
+
+		if(lte.machine.timeout > _OPENCONNECTION_TIMEOUT_){
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_OPENCONNECTION_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_OPENCONNECTION_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			// new connection
+			lte.connection.close_timeout = 0;
+			lte.connection.checkstatus_timeout = 0;
+			lte.connection.retrieve_timeout = 0;
+			lte.connection.send_timeout  = 0;
+			lte.connection.timer         = 0;
+			lte.machine.cmdretries       = 0;
+			lte.machine.timeout          = 0;
+			lte.machine.stt_timeout      = 0;
+			lte.machine.state = LTE_CMD_CONNECTIONSTATUS_st;
+			}
+		break;
+
+
+	// Activate GPRS Context
+	case LTE_CMD_CONNECTIONSTATUS_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n CONNECTION STATUS CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Connection Status
+			driver_ConnectionStatus();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CONNECTIONSTATUS_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n CONNECTION STATUS TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			lte.machine.cmdretries = 0;
+			}
+		break;
+
+	// WAIT
+	case LTE_WAIT_CONNECTIONSTATUS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CONNECTIONSTATUS_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Socket
+			success = driver_ExtractConnectionStatus(&driver_socket);
+
+			if(success==TRUE){
+				// print
+				sprintf(debug_buffer,"\r\n CONNECTION STATE OK");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET ID %s",driver_socket.id);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET TYPE %s",driver_socket.type);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET ADDRESS %s",driver_socket.remote_address);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET REMOTE PORT %s",driver_socket.remote_port);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET LOCAL PORT %s",driver_socket.local_port);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+				// print
+				sprintf(debug_buffer,"\r\nSOCKET STATUS %s - ",driver_socket.status);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				if(driver_socket.status[0] == '0'){
+					strcpy(lte.diagnostic.connection,"INITIAL");
+					}
+				if(driver_socket.status[0] == '1'){
+					strcpy(lte.diagnostic.connection,"OPENING");
+					}
+				if(driver_socket.status[0] == '2'){
+					strcpy(lte.diagnostic.connection,"CONNECTED");
+					}
+				if(driver_socket.status[0] == '3'){
+					strcpy(lte.diagnostic.connection,"LISTENING");
+					}
+				if(driver_socket.status[0] == '4'){
+					strcpy(lte.diagnostic.connection,"CLOSING");
+					}
+
+				sprintf(debug_buffer,"%s",lte.diagnostic.connection);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// If not connected
+				if(driver_socket.status[0] != '2'){
+					// Next State
+					lte.machine.state = LTE_CMD_DEACTIVATE_st;
+					lte.machine.cmdretries = 0;
+					lte.machine.timeout = 0;
+					}else{
+					// Next State
+					lte.machine.state = LTE_NEXTCMD_CONNECTIONSTATUS_st;
+					lte.machine.cmdretries = 0;
+					lte.machine.timeout = 0;
+					}
+				}
+			}
+		if(lte.machine.timeout >_COMMANDDELAY_TIMEOUT_BY_30_){
+			lte.machine.state = LTE_CMD_CONNECTIONSTATUS_st;
+			}
+		break;
+
+
+	// Time between commands<
+	case LTE_NEXTCMD_CONNECTIONSTATUS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CONNECTIONSTATUS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.connection.checkstatus_timeout = 0;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state =  LTE_CMD_SIGNALQUALITY_st;
+			}
+		break;
+
+
+	// GPRS Quality Of Service
+	case LTE_CMD_SIGNALQUALITY_st:
+
+		// machine status connecting
+		// lte.machine.status = LTE_STATUS_SERVER_CONNECTED;
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\n QoS CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_QualityOfSignal();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state   = LTE_WAIT_SIGNALQUALITY_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n QoS RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state   = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Quality of Service
+	case LTE_WAIT_SIGNALQUALITY_st:
+
+		// machine status connecting
+		// lte.machine.status = LTE_STATUS_SERVER_CONNECTED;
+		// actual state
+		lte.machine.state = LTE_WAIT_SIGNALQUALITY_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			driver_ExtractQoS(lte_buffer);
+			// print
+			sprintf(debug_buffer,"\r\n RSSI %s",lte_buffer);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// copy value in string format
+			strcpy(lte.diagnostic.rssi,lte_buffer);
+			// aScii to signed integer
+			itmp = atoi(lte_buffer);
+			// RSSI to dBm
+			lte.connection.dBm = lte_Rssi2dBm(itmp);
+
+			sprintf(lte.diagnostic.dBm,"%d",(int)lte.connection.dBm);
+			// print
+			sprintf(debug_buffer,"\r\n QoS %s dBm",lte.diagnostic.dBm);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_SIGNALQUALITY_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SIGNALQUALITY_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_SIGNALQUALITY_st:
+
+		// machine status connecting
+		// lte.machine.status = LTE_STATUS_SERVER_CONNECTED;
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SIGNALQUALITY_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			//lte.connection.retrieve_timeout = 0;
+			lte.connection.checkstatus_timeout = 0;
+			lte.machine.state = LTE_CONNECTED_st;
+			}
+		break;
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+/*
+	case LTE_RESETFLAGS_st:
+
+		// Check Data timeout
+		//lte.connect.retrieve_timeout = 0;
+		// Check Connection timeout
+		//lte.connect.check_timeout = 0;
+		lte.machine.cmdretries = 0;
+		lte.machine.timeout = 0;
+		lte.machine.state = LTE_CONNECTED_st;
+		break;
+*/
+
+	case LTE_CONNECTED_st:
+
+		// machine status connecting
+		// lte.machine.status |= LTE_STATUS_SERVER_CONNECTED;
+
+		// Connection Timeout
+		if(lte.connection.close_timeout > lte.connection.close_limit){
+			lte.connection.close_timeout = 0;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			// Check Connection
+			lte.machine.state = LTE_CMD_CLOSE_st;
+			break;
+			}
+
+		// Connection Check Timeout
+		if(lte.connection.checkstatus_timeout > lte.connection.checkstatus_limit){
+			lte.connection.checkstatus_timeout = 0;
+			lte.machine.cmdretries    = 0;
+			lte.machine.timeout       = 0;
+			lte.machine.stt_timeout   = 0;
+			// Check Connection
+			lte.machine.state = LTE_CMD_CONNECTIONSTATUS_st;
+			break;
+			}
+
+		// Data Timeout check
+		if(lte.connection.retrieve_timeout > _RETRIEVE_TIMEOUT_ ){
+			lte.connection.retrieve_timeout = 0;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			// Retrieve Data Command
+			lte.machine.state = LTE_CMD_RETRIEVEDATA_st;
+			}
+
+		// Data Timeout check
+		if(lte.connection.send_flag == TRUE){
+			lte.connection.send_flag = FALSE;
+			lte.connection.send_timeout = 0;
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			// Send Data Command
+			lte.machine.state = LTE_CMD_SENDSTRINGDATA_st;
+
+			}
+/*
+		lte.result = driver_ReceiveAnswerAndCheckURC("OK");
+		// Own operator register
+		// success = driver_CheckForAnswer("+QIURC:");
+		// Answer ready
+		//if(success==TRUE){
+		if(lte.result==1){  // URC = 1
+			lte.connect.retrieve_timeout = 0;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// print
+			sprintf(debug_buffer,"\r\n NEW DATA FROM SERVER");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// default value
+			strcpy(lte.IDconnection_strng,"0");
+			lte.connectionID = 0;
+
+			// Retrieve Data Command
+			lte.machine.state = LTE_CMD_RETRIEVEDATA_st;
+			//lte.machine.state = LTE_CONNECTED_NEWDATA_st;
+
+			} // result URC
+
+		// Own operator register
+		// success = driver_CheckForAnswer("+QIURC:");
+		// Answer ready
+		// if(success==TRUE){
+		if(lte.result==2){ // URC = 2
+			// print
+			sprintf(debug_buffer,"\r\n NEW INCOMING CONNECTION");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Nothing to do
+
+			}
+*/
+		break;
+
+
+	// Receive DATA
+	case LTE_CMD_RETRIEVEDATA_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries<3){
+
+			// print
+			strcpy(debug_buffer,"\r\n RETRIEVE DATA CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Retrieve Data Command
+			driver_RetrieveData();
+			// increment retries
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_RETRIEVEDATA_st;
+			// reset timeouts counter
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n RETRIEVE DATA RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Retrieve Data Command
+	case LTE_WAIT_RETRIEVEDATA_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_RETRIEVEDATA_st;
+		// No Data Answer
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+
+			result = driver_ReceiveCharacters((char*)lte.connection.buffer);
+
+			if(result == 0){
+				// print
+				strcpy(debug_buffer,"\r\n NO DATA RECEIVED");
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				lte.connection.retrieve_flag = FALSE;
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_RETRIEVEDATA_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(result < 0){
+				// print
+				sprintf(debug_buffer,"\r\n DATA RETRIEVED ERROR %d",(int)result);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				lte.connection.retrieve_flag = FALSE;
+				// Next State
+				lte.machine.state = LTE_CONNECTED_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+
+			if(result > 0){
+
+				// Reset Check RX timeout
+				lte.connection.retrieve_timeout    = 0;
+				lte.connection.close_timeout       = 0;
+				lte.connection.checkstatus_timeout = 0;
+
+				// print
+				sprintf(debug_buffer,"\r\n DATA RETRIEVED SUCCESSFULLY %d --> ",(int)result);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// Print Hex
+				for(i=0;i<result;i++){
+					// print
+					sprintf(debug_buffer,"%02X ",lte.connection.buffer[i]);
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+					}
+				//flag
+				lte.connection.retrieve_flag = TRUE;
+				// Next State
+				lte.machine.state = LTE_CONNECTED_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			}
+
+		// No Data Answer
+		success = driver_CheckForAnswer("ERROR");
+		if(success == TRUE){
+			// print
+			strcpy(debug_buffer,"\r\n NO DATA RECEIVED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.connection.retrieve_flag = FALSE;
+			// Next State
+			lte.machine.state = LTE_CONNECTED_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_BY_5_){
+			lte.machine.state = LTE_CMD_RETRIEVEDATA_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_RETRIEVEDATA_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_RETRIEVEDATA_st;
+		// Wait time between commands
+		if(lte.machine.timeout > _DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.connection.retrieve_timeout = 0;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.state = LTE_CONNECTED_st;
+			}
+		break;
+
+
+	// Send DATA
+	case LTE_CMD_SENDSTRINGDATA_st:
+
+		// reset send flags
+		lte.connection.send_flag = FALSE;
+
+		// Machine state timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n SEND STRING DATA CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.connection.buffer_length = strlen((char*)lte.connection.buffer);
+			// Send Data Command
+			driver_SendDataCommand(lte.connection.buffer_length);
+			// increment retries
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_SENDSTRINGDATA_st;
+			// reset timeouts counter
+			lte.machine.timeout = 0;
+
+			}else{
+
+			// print
+			sprintf(debug_buffer,"\r\n SENDSTRINGDATA RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Error indication
+			lte.machine.status = (lte.machine.state | 0x8000);
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT APN
+	case LTE_WAIT_SENDSTRINGDATA_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SENDSTRINGDATA_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer(">");
+		//success = driver_CheckForCharacter(">");
+		// Answer ready<
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_CMD_SENDSTRINGCHARS_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _SENDDATADELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_SENDSTRINGDATA_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+
+	// SEND STRING CHARACTERS
+	case LTE_CMD_SENDSTRINGCHARS_st:
+
+		// print
+		sprintf(debug_buffer,"\r\n SEND STRING CHARACTERS");
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+
+		// Register Status command
+		driver_SendStringCharacters((char*)lte.connection.buffer,lte.connection.buffer_length);
+		// retries counter
+		// Wait for Answer
+		lte.machine.state = LTE_WAIT_SENDSTRINGCHARS_st;
+		lte.machine.timeout = 0;
+
+		break;
+
+	// WAIT Answer
+	case LTE_WAIT_SENDSTRINGCHARS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SENDSTRINGCHARS_st;
+		// Waiting answer
+		//
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SEND CHARS OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Reset Flags
+			lte.connection.send_flag = FALSE;
+
+			// Next State
+			// lte.machine.state   = LTE_ACK_SENDSTRINGCHARS_st;
+			lte.machine.state      = LTE_NEXTCMD_SENDSTRINGCHARS_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+		//
+		success = driver_CheckForAnswer("SEND FAIL");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SEND FAILURE");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			lte.connection.send_flag = FALSE;
+			// Next State
+			lte.machine.state      = LTE_NEXTCMD_SENDSTRINGCHARS_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout    = 0;
+			}
+		//
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n SEND ERROR");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Reset Flags
+			lte.connection.send_flag = FALSE;
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_SENTCHARACTERS_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// ??
+			// Reset Flags
+			lte.connection.send_flag = FALSE;
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			}
+		break;
+
+
+
+	case LTE_ACK_SENDSTRINGCHARS_st:
+
+		// actual state
+		lte.machine.state = LTE_ACK_SENDSTRINGCHARS_st;
+		// Waiting answer
+		//
+		success = driver_CheckForNewLineAndAnswer("+CIPSEND:");
+		// Answer ready
+		if(success==TRUE){
+
+			// print
+			sprintf(debug_buffer,"\r\n ACKNOWLEDGED CHARS SUCCESSFULLY");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			result = driver_ExtractAckChars(strng1,strng2,strng3);
+
+			if (result == 1){
+				// print
+				sprintf(debug_buffer,"\r\n LINK %s REQ %s CNF %s",strng1,strng2,strng3);
+				// Concatenate string
+				console_DebugStrng(debug_buffer);
+
+				// lte.machine.state = LTE_CMD_QUERYSENTCHARACTERS_st;
+				lte.machine.state =  LTE_CONNECTED_st;
+				}
+			}
+
+		// Wait time between commands
+		if(lte.machine.timeout>_ACKSENTCHARS_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			// ??
+			// lte.machine.state = LTE_CMD_QUERYSENTCHARACTERS_st;
+			lte.machine.state =  LTE_CONNECTED_st;
+			}
+
+		break;
+
+
+	// Time between commands
+	case LTE_NEXTCMD_SENDSTRINGCHARS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_SENDSTRINGCHARS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_QUERYSENTCHARACTERS_st;
+			// lte.machine.state =  LTE_CONNECTED_st;
+			}
+		break;
+
+
+
+	// GPRS QUERY SEND CHARACTERS
+	case LTE_CMD_QUERYSENTCHARACTERS_st:
+
+		// Machine state timeout
+		if(lte.machine.cmdretries < 3){
+			// print
+			sprintf(debug_buffer,"\r\n QUERY SENT CHARACTERS");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Query Sent Characters Command
+			driver_QuerySentData();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_QUERYSENTCHARACTERS_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state =  LTE_CONNECTED_st;
+			}
+
+		break;
+
+	// WAIT Answer
+	case LTE_WAIT_QUERYSENTCHARACTERS_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_QUERYSENTCHARACTERS_st;
+		// Waiting answer
+		//
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+
+			// Query Sent Characters Command
+			driver_ExtractSentCharactersAnswer(strng1,strng2,strng3);
+			// print
+			sprintf(debug_buffer,"\r\n TOTAL SENT %s - ACK %s - UNACK %s",strng1, strng2, strng3);
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// reset timeout
+			lte.machine.timeout = 0;
+			// Default Next State
+			lte.machine.state = LTE_DELAY_QUERYSENTCHARACTERS_st;
+
+			tmp1 = atoi(strng1);
+			tmp2 = atoi(strng2);
+			tmp3 = atoi(strng3);
+
+			if((tmp1 == tmp2)&&(tmp3 == 0)){
+				// Sent successfully flag
+				lte.connection.send_flag = FALSE;
+				// Next State
+				lte.machine.state = LTE_NEXTCMD_QUERYSENTCHARACTERS_st;
+				lte.machine.cmdretries = 0;
+				lte.machine.timeout = 0;
+				}
+			} // success
+		//
+		success = driver_CheckForAnswer("ERROR");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n CHARACTERS SENT FAILURE");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Reset Flag
+			lte.connection.send_flag = FALSE;
+			// Next State
+			lte.machine.state = LTE_NEXTCMD_QUERYSENTCHARACTERS_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+
+		if(lte.machine.timeout>_QUERYSENTCHARACTERS_TIMEOUT_){
+			lte.machine.state = LTE_CMD_QUERYSENTCHARACTERS_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_DELAY_QUERYSENTCHARACTERS_st:
+
+		// Actual State
+		lte.machine.state = LTE_DELAY_QUERYSENTCHARACTERS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_QUERYSENTCHARACTERS_TIMEOUT_){
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CMD_QUERYSENTCHARACTERS_st;
+			}
+		break;
+
+	// Time between commands
+	case LTE_NEXTCMD_QUERYSENTCHARACTERS_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_QUERYSENTCHARACTERS_st;
+		// Wait time between commands
+		if(lte.machine.timeout>_DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			lte.machine.stt_timeout = 0;
+			lte.machine.state = LTE_CONNECTED_st;
+			}
+		break;
+
+
+	// Close Connection
+	case LTE_CMD_CLOSE_st:
+
+		// Machine state timeout
+		if(lte.machine.stt_timeout < _CLOSECONNECTION_TIMEOUT_){
+			// print
+			sprintf(debug_buffer,"\r\n CONNECTION CLOSE CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Retrieve Data Command
+			// driver_CloseConnection(lte.IDconnection_strng);
+			driver_CloseConnection();
+			// increment retries
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_CLOSE_st;
+			// reset timeouts counter
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\n CLOSE CMD TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Close Command
+	case LTE_WAIT_CLOSE_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_CLOSE_st;
+		// No Data Answer
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// Next State
+			lte.machine.state = LTE_STATUS_CLOSE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout > _COMMANDDELAY_TIMEOUT_){
+			lte.machine.state = LTE_CMD_CLOSE_st;
+			}
+		break;
+
+
+	// WAIT Close Command
+	case LTE_STATUS_CLOSE_st:
+
+		// actual state
+		lte.machine.state = LTE_STATUS_CLOSE_st;
+		// No Data Answer
+		success = driver_CheckForAnswer("+CIPCLOSE:");
+		// Answer ready
+		if(success==TRUE){
+
+			result = driver_ExtractCloseStatus(strng1,strng2);
+
+			if (result == 1) {
+
+				if(strcmp(strng2,"0")==0){
+
+					// print
+					sprintf(debug_buffer,"\r\n CLOSE STATUS OK");
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+					// print
+					sprintf(debug_buffer,"\r\n LINK %s ERR %s",strng1,strng2);
+					// Concatenate string
+					console_DebugStrng(debug_buffer);
+
+					// Not Connected
+					// lte.machine.status &= LTE_STATUS_SERVER_CONNECTED_MASK;
+					// Next State
+					lte.machine.state = LTE_NEXTCMD_CLOSE_st;
+					lte.machine.cmdretries = 0;
+					lte.machine.timeout = 0;
+
+					}
+
+				}
+
+			}
+		if(lte.machine.timeout > _CLOSECONNECTION_TIMEOUT_){
+			// print
+			sprintf(debug_buffer,"\r\n CLOSE CMD TIMEOUT");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Start Again
+			lte.machine.state = LTE_OUTOFSERVICE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+
+	// Time between commands
+	case LTE_NEXTCMD_CLOSE_st:
+
+		// Actual State
+		lte.machine.state = LTE_NEXTCMD_CLOSE_st;
+		// Wait time between commands
+		if(lte.machine.timeout > _DELAYBETWEENCOMMAND_TIMEOUT_){
+			lte.machine.cmdretries  = 0;
+			lte.machine.timeout     = 0;
+			lte.machine.stt_timeout = 0;
+			// Start Again
+			lte.machine.state = LTE_CMD_DEACTIVATE_st;
+			}
+		break;
+
+
+	// GPRS out of service
+	case LTE_OUTOFSERVICE_st:
+
+		// Change SIMCARD
+		// lte.simcard_cs++;
+		lte.machine.simcard_cs=0;
+		driver_SimCardSelect(lte.machine.simcard_cs);
+
+		// Error indication
+		lte.machine.status = LTE_STATUS_ERROR;
+
+		// Reset counters
+		lte.machine.cmdretries  = 0;
+		lte.machine.timeout     = 0;
+		lte.machine.stt_timeout = 0;
+		// Clean Power Down
+		lte.machine.state = LTE_CMD_POWERDOWN_st;
+		break;
+
+
+	// PowerDown Command
+	case LTE_CMD_POWERDOWN_st:
+
+		// 3 Times
+		if(lte.machine.cmdretries<3){
+			// print
+			sprintf(debug_buffer,"\r\nPOWER DOWN CMD");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Register Status command
+			driver_PowerDown();
+			// retries counter
+			lte.machine.cmdretries++;
+			// Wait for Answer
+			lte.machine.state = LTE_WAIT_POWERDOWN_st;
+			lte.machine.timeout = 0;
+
+			}else{
+			// print
+			sprintf(debug_buffer,"\r\nPOWER DOWN RETRIES EXCEEDED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Module Power Off
+			driver_PowerOff();
+			// Start Again
+			lte.machine.state = LTE_IDLE_st;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+	// WAIT Factory Configuration
+	case LTE_WAIT_POWERDOWN_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_POWERDOWN_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("OK");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n POWER DOWN OK");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Wait Shut Down
+			lte.machine.state = LTE_WAIT_SHUTDOWN_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_COMMANDDELAY_TIMEOUT_BY_3_){
+			lte.machine.state = LTE_CMD_POWERDOWN_st;
+			}
+		break;
+
+
+	// WAIT Factory Configuration
+	case LTE_WAIT_SHUTDOWN_st:
+
+		// actual state
+		lte.machine.state = LTE_WAIT_SHUTDOWN_st;
+		// Waiting correct answer
+		// Own operator register
+		success = driver_CheckForAnswer("POWERED DOWN");
+		// Answer ready
+		if(success==TRUE){
+			// print
+			sprintf(debug_buffer,"\r\n POWERED DOWN RECEIVED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Module Power Off
+			driver_PowerOff();
+			// Start Again
+			lte.machine.state = LTE_IDLE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		if(lte.machine.timeout>_SHUTDOWN_TIMEOUT_){
+			// print
+			sprintf(debug_buffer,"\r\n POWERED DOWN NOT RECEIVED");
+			// Concatenate string
+			console_DebugStrng(debug_buffer);
+
+			// Module Power Off
+			driver_PowerOff();
+			// Start Again
+			lte.machine.state = LTE_IDLE_st;
+			lte.machine.cmdretries = 0;
+			lte.machine.timeout = 0;
+			}
+		break;
+
+
+
+    // Machine Error
+    default:        
+        // print
+    	sprintf(debug_buffer,"\r\nMACHINE CASE DEFAULT");
+		// Concatenate string
+		console_DebugStrng(debug_buffer);
+
+        lte.machine.timeout = 0;
+        lte.machine.stt_timeout = 0;
+        // Reset GPRS Connection
+        lte.machine.state = LTE_IDLE_st;
+        break;
+    }
+
+    // Return Driver State
+    return(lte.machine.state);
+    
+}
+
+
+
+
+
+boolean
+lte_GetRssi(char * rssi)
+{
+uint32_t len;
+
+	len = strlen((char*)lte.connection.rssi);
+	if(len>0){
+		strcpy(rssi,(char*)lte.connection.rssi);
+		return(TRUE);
+		}else{
+		return(FALSE);
+		}
+}
+
+
+void
+lte_LoadManufacturerConfiguration(void)
+{
+	/*
+	strcpy(lte_cfg.protocol_cfg,"tcp");
+    strcpy(lte_cfg.ip_cfg,"190.15.201.2");
+    strcpy(lte_cfg.port_cfg,"8888");
+    strcpy(lte_cfg.checktime_cfg,"90");
+    strcpy(lte_cfg.connectiontimeout_cfg,"180");
+    strcpy(lte_cfg.dnsmode_cfg,"si");
+    strcpy(lte_cfg.dnsserver_cfg,"lte.aysam.com.ar");
+    strcpy(lte_cfg.dnspri_cfg,"8.8.8.8");
+    strcpy(lte_cfg.dnssec_cfg,"8.8.8.8");
+    */
+	strcpy(lte_cfg.protocol_cfg,"tcp");
+    strcpy(lte_cfg.ip_cfg,"52.43.121.77");
+    strcpy(lte_cfg.port_cfg,"9001");
+    strcpy(lte_cfg.checktime_cfg,"90");
+    strcpy(lte_cfg.connectiontimeout_cfg,"180");
+    strcpy(lte_cfg.dnsmode_cfg,"no");
+    strcpy(lte_cfg.dnsserver_cfg,"lte.aysam.com.ar");
+    strcpy(lte_cfg.dnspri_cfg,"8.8.8.8");
+    strcpy(lte_cfg.dnssec_cfg,"8.8.4.4");
+
+}
+
+
+int
+lte_ShowConfiguration1(char * strng)
+{
+char lte_strng[128];
+int len;
+
+	sprintf(lte_strng,"\r\r\n\n\t1.PROTOCOLO: %s",lte_cfg.protocol_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t2.DIRECCION IP: %s",lte_cfg.ip_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t3.PUERTO: %s",lte_cfg.port_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t4.LIMITE CHEQUEO CONEXION: %s",lte_cfg.checktime_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t5.LIMITE RESET CONEXION: %s",lte_cfg.connectiontimeout_cfg);
+	strcat(strng,lte_strng);
+
+	len = strlen(strng);
+	return(len);
+}
+
+int
+lte_ShowConfiguration2(char * strng)
+{
+char lte_strng[128];
+int len;
+
+	sprintf(lte_strng,"\r\n\t6.MODO DNS: %s",lte_cfg.dnsmode_cfg);
+	strcpy(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t7.SERVIDOR DNS: %s",lte_cfg.dnsserver_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t8.DNS PRIMARIO: %s",lte_cfg.dnspri_cfg);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t9.DNS SECUNDARIO: %s",lte_cfg.dnssec_cfg);
+	strcat(strng,lte_strng);
+
+	len = strlen(strng);
+	return(len);
+}
+
+
+
+boolean
+lte_SetConfigParam(char * prm, char * valor)
+{
+boolean               flag;
+
+    // to upper case
+    strupr(prm);
+    // to upper case
+    strupr(valor);
+    // default value
+    flag = FALSE;
+
+    // parameter ESTACION
+    if((flag==FALSE)&&(strncmp(prm,"PROTOCOLO",9)==0)){
+        // copy parameter
+        strcpy(lte_cfg.protocol_cfg,valor);
+        flag = TRUE;
+        }
+
+    // parameter DIRECCION IP
+    if((flag==FALSE)&&(strncmp(prm,"DIRECCION_IP",12)==0)){
+        // copy value
+        strcpy(lte_cfg.ip_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter PUERTO
+    if((flag==FALSE)&&(strncmp(prm,"PUERTO",16)==0)){
+        // copy value
+        strcpy(lte_cfg.port_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter LIMITE CHEQUEO
+    // wait time without RX characters, before check connection
+    if((flag==FALSE)&&(strncmp(prm,"LIMITE_CHEQUEO_CONEXION",23)==0)){
+        // copy value
+        strcpy(lte_cfg.checktime_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter LIMITE RESET
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"LIMITE_RESET_CONEXION",21)==0)){
+        // copy value
+        strcpy(lte_cfg.connectiontimeout_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter MODO DNS
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_MODO",8)==0)){
+        // copy value
+        strcpy(lte_cfg.dnsmode_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter DNS PRIMARIO
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_PRIMARIO",12)==0)){
+        // copy value
+        strcpy(lte_cfg.dnspri_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter DNS SECUNDARIO
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_SECUNDARIO",14)==0)){
+        // copy value
+        strcpy(lte_cfg.dnssec_cfg,valor);
+        flag = TRUE;
+        }
+    // parameter DNS SERVIDOR
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_SERVIDOR",12)==0)){
+        // copy value
+        strcpy(lte_cfg.dnsserver_cfg,valor);
+        flag = TRUE;
+        }
+
+    return(flag);
+
+}
+
+
+char *
+lte_GetConfigParamValue(char * prm)
+{
+char * valor;
+boolean flag;
+
+    // to upper case
+    strupr(prm);
+	// default pointer
+	valor = null;
+	// default flag
+    flag = FALSE;
+
+    // parameter ESTACION
+    if((flag==FALSE)&&(strncmp(prm,"PROTOCOLO",9)==0)){
+        // copy parameter
+        valor = lte_cfg.protocol_cfg;
+        flag = TRUE;
+        }
+
+    // parameter DIRECCION IP
+    if((flag==FALSE)&&(strncmp(prm,"DIRECCION_IP",12)==0)){
+        // copy value
+    	valor = lte_cfg.ip_cfg;
+        flag = TRUE;
+        }
+    // parameter PUERTO
+    if((flag==FALSE)&&(strncmp(prm,"PUERTO",16)==0)){
+        // copy value
+        valor = lte_cfg.port_cfg;
+        flag = TRUE;
+        }
+    // parameter LIMITE CHEQUEO
+    // wait time without RX characters, before check connection
+    if((flag==FALSE)&&(strncmp(prm,"LIMITE_CHEQUEO_CONEXION",23)==0)){
+        // copy value
+        valor = lte_cfg.checktime_cfg;
+        flag = TRUE;
+        }
+    // parameter LIMITE RESET
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"LIMITE_RESET_CONEXION",21)==0)){
+        // copy value
+        valor = lte_cfg.connectiontimeout_cfg;
+        flag = TRUE;
+        }
+    // parameter MODO DNS
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_MODO",8)==0)){
+        // copy value
+        valor = lte_cfg.dnsmode_cfg;
+        flag = TRUE;
+        }
+    // parameter DNS PRIMARIO
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_PRIMARIO",12)==0)){
+        // copy value
+        valor = lte_cfg.dnspri_cfg;
+        flag = TRUE;
+        }
+    // parameter DNS SECUNDARIO
+    // wait time without RX characters, before reset connection
+   if((flag==FALSE)&&(strncmp(prm,"DNS_SECUNDARIO",14)==0)){
+        // copy value
+        valor = lte_cfg.dnssec_cfg;
+        flag = TRUE;
+        }
+    // parameter DNS SERVIDOR
+    // wait time without RX characters, before reset connection
+    if((flag==FALSE)&&(strncmp(prm,"DNS_SERVIDOR",12)==0)){
+        // copy value
+        valor = lte_cfg.dnsserver_cfg;
+        flag = TRUE;
+        }
+
+    return(valor);
+
+}
+
+
+int
+lte_ShowDiagnostic1(char * strng)
+{
+char lte_strng[128];
+int len;
+
+
+	sprintf(lte_strng,"\r\r\n\n\t IMEI: %s",lte.diagnostic.imei);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t ICCID: %s",lte.diagnostic.iccid);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t IMSI: %s",lte.diagnostic.imsi);
+	strcat(strng,lte_strng);
+	// ssprintf(lte.debug.buffer,lte_strng,"\r\n\t CLOCK: %s",lte.clock);
+	// strcat(strng,lte_strng);
+	// ssprintf(lte.debug.buffer,lte_strng,"\r\n\t TIME: %s",lte.time);
+	// strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t RSSI: %s",lte.diagnostic.rssi);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t dBm: %s",lte.diagnostic.dBm);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t TECH: %s",lte.diagnostic.technology);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t BAND: %s",lte.diagnostic.band);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t CHANNEL: %s",lte.diagnostic.channel);
+	strcat(strng,lte_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+lte_ShowDiagnostic2(char * strng)
+{
+char lte_strng[128];
+int len;
+
+	sprintf(lte_strng,"\r\n\t OPCODE: %s",lte.diagnostic.operator_code);
+	strcpy(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t APN: %s",lte.diagnostic.apn);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t USER: %s",lte.diagnostic.user);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t PASS: %s",lte.diagnostic.pass);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t SERVERPROTOCOL: %s",lte.diagnostic.remote_protocol);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t SERVERNAME: %s",lte.diagnostic.remote_domainname);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t SERVERIP: %s",lte.diagnostic.remote_address);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t SERVERPORT: %s",lte.diagnostic.remote_port);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t LOCALIP: %s",lte.diagnostic.local_address);
+	strcat(strng,lte_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+lte_ShowDiagnostic3(char * strng)
+{
+char lte_strng[128];
+int len;
+
+	sprintf(lte_strng,"\r\n\t AUTOBAUGIND: %s",lte.diagnostic.autobauding);
+	strcpy(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t SIMCARD: %s",lte.diagnostic.sim);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t GSM STATUS: %s",lte.diagnostic.gsm);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t GPRS STATUS: %s",lte.diagnostic.gprs);
+	strcat(strng,lte_strng);
+	//sprintf(lte_strng,"\r\n\t ATTACHED: %s",lte.diagnostic.attached);
+	//strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t OPERATOR: %s",lte.diagnostic.operator_name);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t ACTIVATED: %s",lte.diagnostic.packet_context);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t LOCAL ADDRESS: %s",lte.diagnostic.local_address);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t REMOTE ADDRESS: %s",lte.diagnostic.remote_address);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t REMOTE PORT: %s",lte.diagnostic.remote_port);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t CONNECTION: %s",lte.diagnostic.connection);
+	strcat(strng,lte_strng);
+	sprintf(lte_strng,"\r\n\t STATE: %d",lte.machine.state);
+	strcat(strng,lte_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+
+/*
+void
+lte_SetHttpResponseData(uint8_t * buffer, int32_t length)
+{
+daqHttp_t * http_ptr;
+uint8_t * ptr;
+uint8_t i;
+
+	http_ptr = daqws_GetPointer();
+	http_ptr->response_flag = 1;
+
+	http_ptr->body_length = length;
+
+	ptr = http_ptr->body;
+	for(i=0;i<length;i++){
+		*ptr++ = *buffer++;
+		}
+
+}
+
+void
+lte_SetHttpResponseCode(int32_t code)
+{
+daqHttp_t * http_ptr;
+
+	http_ptr = daqws_GetPointer();
+	http_ptr->response_code = code;
+}
+*/
+
+void
+lte_SetHttp(daqHttp_t * http_p)
+{
+	lte.connection.method = http_p->method;
+	// copy url
+	strcpy((char*)lte.connection.url,http_p->url);
+	// copy http message
+	strcpy((char*)lte.connection.buffer,http_p->header);
+	strcat((char*)lte.connection.buffer,http_p->body);
+	// http message length
+	lte.connection.buffer_length = strlen((char*)lte.connection.buffer);
+}
+
+void
+lte_NewHttpMessage(void)
+{
+	lte.connection.message_flag = 1;
+}
+
+void
+lte_GetdBm(char * dBm)
+{
+	strncpy(dBm,lte.diagnostic.dBm,16);
+}
+
+void
+lte_GetTechnology(char * tech)
+{
+	strncpy(tech,lte.diagnostic.technology,16);
+}
+
+void
+lte_GetBand(char * band)
+{
+	strncpy(band,lte.diagnostic.band,16);
+}
+
+
+
+/******************* (C) COPYRIGHT 2010 ISIngSA *********************** END OF FILE **********************************/

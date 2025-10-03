@@ -1,0 +1,11 @@
+../src/hw_io.c:65:1:hw_io_AllPinsInputs	1
+../src/hw_io.c:107:1:hw_io_CpuPowerPinConfiguration	1
+../src/hw_io.c:125:1:hw_io_CpuPowerPinAction	1
+../src/hw_io.c:138:1:hw_io_ModemPowerPinConfiguration	1
+../src/hw_io.c:156:1:hw_io_ModemPowerPinAction	1
+../src/hw_io.c:168:1:hw_io_SensorPowerPinConfiguration	1
+../src/hw_io.c:186:1:hw_io_SensorPowerPinAction	1
+../src/hw_io.c:197:1:hw_io_SimCardChipSelectPinConfiguration	1
+../src/hw_io.c:215:1:hw_io_SimCardChipSelectPinAction	1
+../src/hw_io.c:230:1:hw_io_WatchDogConfig	1
+../src/hw_io.c:282:1:hw_io_WatchDogUpdate	1

@@ -1,0 +1,3 @@
+../src/hw_adc.c:53:1:hw_adc_ADCWithDmaConfig	3
+../src/hw_adc.c:167:1:hw_adc_PowerDown	1
+../src/hw_adc.c:195:1:hw_adc_RawUpdate	1

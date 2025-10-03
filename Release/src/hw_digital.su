@@ -1,0 +1,11 @@
+../src/hw_digital.c:41:1:hw_di_Config	32	static
+../src/hw_digital.c:78:1:hw_di_Update	16	static
+../src/hw_digital.c:119:1:hw_di_GetDIs	0	static
+../src/hw_digital.c:138:1:hw_di_GetDI	0	static
+../src/hw_digital.c:162:1:hw_do_Write	0	static
+../src/hw_digital.c:176:1:hw_do_GetDOs	0	static
+../src/hw_digital.c:190:1:hw_do_GetDO	0	static
+../src/hw_digital.c:211:1:hw_do_SetDO	4	static
+../src/hw_digital.c:233:1:hw_do_Update	16	static
+../src/hw_digital.c:274:1:hw_do_Config	16	static
+../src/hw_digital.c:313:1:hw_di_PrintValues	16	static

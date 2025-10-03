@@ -1,0 +1,7 @@
+../src/hw_tim.c:66:1:hw_tim_BaseTimeInit	48	static
+../src/hw_tim.c:149:1:hw_tim_BaseTimeDisable	16	static
+../src/hw_tim.c:185:1:hw_tim_GetThousandthCounter	0	static
+../src/hw_tim.c:206:1:hw_tim_GetHundredthCounter	0	static
+../src/hw_tim.c:227:1:hw_tim_GetTenthCounter	0	static
+../src/hw_tim.c:243:1:hw_tim_GetSecondsCounter	0	static
+../src/hw_tim.c:258:1:hw_tim_IncSecondsCounter	0	static

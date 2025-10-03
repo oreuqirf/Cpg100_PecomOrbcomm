@@ -1,0 +1,10 @@
+../src/i2c_ee.c:441:7:i2cee_PageWrite.constprop	8
+../src/i2c_ee.c:58:6:i2cee_GPIO_Configuration	1
+../src/i2c_ee.c:80:6:i2cee_Configuration	1
+../src/i2c_ee.c:106:6:i2cee_Init	1
+../src/i2c_ee.c:152:6:i2cee_PeripheralDisable	1
+../src/i2c_ee.c:179:6:i2cee_ByteWrite	7
+../src/i2c_ee.c:241:7:i2cee_BufferRead	12
+../src/i2c_ee.c:441:7:i2cee_PageWrite	9
+../src/i2c_ee.c:340:7:i2cee_BufferWrite	19
+../src/i2c_ee.c:509:1:i2cee_WaitEepromStandbyState	2

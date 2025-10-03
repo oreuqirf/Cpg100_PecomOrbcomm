@@ -1,0 +1,14 @@
+../src/hw_extint.c:84:1:hw_extint_EXTI0_Config	24	static
+../src/hw_extint.c:124:1:hw_extint_EXTI1_Config	24	static
+../src/hw_extint.c:164:1:hw_extint_EXTI4_Config	32	static
+../src/hw_extint.c:205:1:hw_extint_EXTI9_5_Config	24	static
+../src/hw_extint.c:248:1:hw_extint_AccumUpdate	24	static
+../src/hw_extint.c:303:1:hw_extint_FrequencyUpdate	24	static
+../src/hw_extint.c:393:1:hw_extint_FlowVolumeUpdate	16	static
+../src/hw_extint.c:411:1:hw_extint_GetFrequency	0	static
+../src/hw_extint.c:418:1:hw_extint_GetFlow	0	static
+../src/hw_extint.c:425:1:hw_extint_GetVolume	0	static
+../src/hw_extint.c:432:1:hw_extint_GetPointer	0	static
+../src/hw_extint.c:439:1:hw_extint_GetAccum	0	static
+../src/hw_extint.c:446:1:hw_extint_AccumPreset	4	static
+../src/hw_extint.c:460:1:hw_extint_PrintValues	16	static

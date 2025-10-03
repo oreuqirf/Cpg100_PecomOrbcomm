@@ -1,0 +1,8 @@
+../src/ao.c:84:1:ao_Adjust	24	static
+../src/ao.c:105:1:ao_GetRaw	0	static
+../src/ao.c:120:1:ao_GetAdj	0	static
+../src/ao.c:135:1:ao_SetAdj	0	static
+../src/ao.c:150:1:ao_SetRaw	0	static
+../src/ao.c:165:1:ao_GetPointer	0	static
+../src/ao.c:173:1:ao_PrintValues	24	static
+../src/ao.c:186:1:ao_EngUnitAdjust	16	static

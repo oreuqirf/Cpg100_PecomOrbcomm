@@ -1,0 +1,14 @@
+../src/non_volatil.c:46:1:nonvolatil_WriteBufferToEE	1
+../src/non_volatil.c:72:1:nonvolatil_ReadBufferFromEE	1
+../src/non_volatil.c:90:1:nonvolatil_EEInit	1
+../src/non_volatil.c:107:1:nonvolatil_WritePageToEE	1
+../src/non_volatil.c:117:1:nonvolatil_ReadPageFromEE	1
+../src/non_volatil.c:135:1:nonvolatil_ProgramPage	1
+../src/non_volatil.c:163:1:nonvolatil_ProgramBuffer	1
+../src/non_volatil.c:191:1:nonvolatil_ReadPage	1
+../src/non_volatil.c:220:1:nonvolatil_ReadBuffer	1
+../src/non_volatil.c:245:1:nonvolatil_WriteMultiplePages	3
+../src/non_volatil.c:289:1:nonvolatil_ReadMultiplePages	3
+../src/non_volatil.c:324:1:nonvolatil_BulkErase	1
+../src/non_volatil.c:336:1:nonvolatil_SectorErase	1
+../src/non_volatil.c:350:1:nonvolatil_PageErase	1

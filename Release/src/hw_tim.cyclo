@@ -1,0 +1,7 @@
+../src/hw_tim.c:66:1:hw_tim_BaseTimeInit	1
+../src/hw_tim.c:149:1:hw_tim_BaseTimeDisable	1
+../src/hw_tim.c:185:1:hw_tim_GetThousandthCounter	1
+../src/hw_tim.c:206:1:hw_tim_GetHundredthCounter	1
+../src/hw_tim.c:227:1:hw_tim_GetTenthCounter	1
+../src/hw_tim.c:243:1:hw_tim_GetSecondsCounter	1
+../src/hw_tim.c:258:1:hw_tim_IncSecondsCounter	1

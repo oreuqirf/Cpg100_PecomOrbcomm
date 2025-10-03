@@ -1,0 +1,3 @@
+../src/calendar.c:30:1:calendar_GetDateAndTime	0	static
+../src/calendar.c:38:1:calendar_SetDateAndTime	0	static
+../src/calendar.c:51:1:calendar_WriteDateAndTime	4	static

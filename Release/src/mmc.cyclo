@@ -1,0 +1,11 @@
+../src/mmc.c:157:6:power_on	1
+../src/mmc.c:230:6:rcvr_datablock.part.0	10
+../src/mmc.c:262:6:xmit_datablock	21
+../src/mmc.c:297:6:send_cmd	29
+../src/mmc.c:358:9:disk_initialize	40
+../src/mmc.c:446:1:IsSDCardPresent	10
+../src/mmc.c:505:9:disk_status	2
+../src/mmc.c:519:9:disk_read	22
+../src/mmc.c:557:9:disk_write	22
+../src/mmc.c:599:9:disk_ioctl	85
+../src/mmc.c:734:6:disk_timerproc	3

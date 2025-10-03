@@ -1,0 +1,16 @@
+../src/satellite.c:214:1:mdm_ResetCmmdArray	0	static
+../src/satellite.c:224:1:mdm_GetArrayPtr	0	static
+../src/satellite.c:230:1:mdm_GetMobileID	0	static
+../src/satellite.c:236:1:mdm_GetRxPower	0	static
+../src/satellite.c:243:1:mdm_GetRegistrationStatus	0	static
+../src/satellite.c:249:1:mdm_GetReturnStatus	0	static
+../src/satellite.c:256:1:mdm_GetLatitude	0	static
+../src/satellite.c:262:1:mdm_GetLongitude	0	static
+../src/satellite.c:268:1:mdm_UpdateRTCfromUTC	0	static
+../src/satellite.c:274:1:mdm_GetModemUTCTime	0	static
+../src/satellite.c:286:1:mdm_SetMssgState	0	static
+../src/satellite.c:292:1:mdm_GetMssgState	0	static
+../src/satellite.c:308:1:satellite_SetCommand	0	static
+../src/satellite.c:315:1:satellite_ResetFlag	0	static
+../src/satellite.c:361:1:satellite_GetFlag	0	static
+../src/satellite.c:404:1:satellite_Machine	8	static

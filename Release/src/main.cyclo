@@ -1,0 +1,5 @@
+../src/main.c:546:1:main_ConfigurationWatchDog	2
+../src/main.c:563:1:main_WelcomeMessage	1
+../src/main.c:605:5:__user_initial_stackheap	1
+../src/main.c:628:1:main_Delay	5
+../src/main.c:94:1:main	8

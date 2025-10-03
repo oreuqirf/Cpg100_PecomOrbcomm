@@ -1,0 +1,11 @@
+../src/mmc.c:157:6:power_on	40	static
+../src/mmc.c:230:6:rcvr_datablock.part.0	24	static
+../src/mmc.c:262:6:xmit_datablock	24	static
+../src/mmc.c:297:6:send_cmd	24	static
+../src/mmc.c:358:9:disk_initialize	40	static
+../src/mmc.c:446:1:IsSDCardPresent	24	static
+../src/mmc.c:505:9:disk_status	0	static
+../src/mmc.c:519:9:disk_read	24	static
+../src/mmc.c:557:9:disk_write	24	static
+../src/mmc.c:599:9:disk_ioctl	40	static
+../src/mmc.c:734:6:disk_timerproc	0	static

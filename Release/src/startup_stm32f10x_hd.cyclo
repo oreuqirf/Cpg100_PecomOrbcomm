@@ -1,0 +1,2 @@
+../src/startup_stm32f10x_hd.c:333:6:Default_Handler	1
+../src/startup_stm32f10x_hd.c:217:6:Default_Reset_Handler	2

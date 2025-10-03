@@ -1,0 +1,16 @@
+../src/analog.c:71:1:analog_InsertionSort	12	static
+../src/analog.c:98:1:analog_InterQuartileMean	4	static
+../src/analog.c:114:1:analog_GetPointer	0	static
+../src/analog.c:123:1:analog_AnalogInputsRawUpdate	16	static
+../src/analog.c:145:1:analog_InterquatileMeanValue	20	static
+../src/analog.c:163:1:analog_EngineeringUnits	24	static
+../src/analog.c:184:1:analog_AdjustValue	4	static
+../src/analog.c:205:1:analog_GetEUValue	0	static
+../src/analog.c:214:1:analog_GetEUValueFixedPoint	8	static
+../src/analog.c:227:1:analog_GetMeanValue	0	static
+../src/analog.c:236:1:analog_GetAdjValue	0	static
+../src/analog.c:245:1:analog_PrintValues	24	static
+../src/analog.c:260:1:analog_SaveCfgValues	4	static
+../src/analog.c:274:1:analog_RestoreCfgValues	4	static
+../src/analog.c:288:1:analog_GetCfgPointer	0	static
+../src/analog.c:296:1:analog_ManufacturerCfgValues	32	static

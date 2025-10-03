@@ -1,0 +1,9 @@
+../src/hw_rtc.c:57:1:hw_rtc_RTC_Init	8	static
+../src/hw_rtc.c:96:1:hw_rtc_TimeAdjust	8	static
+../src/hw_rtc.c:120:1:hw_rtc_DaysOfGivenYear	0	static
+../src/hw_rtc.c:141:1:hw_rtc_DaysOfGivenMonth	32	static
+../src/hw_rtc.c:167:1:hw_rtc_UpdateDateAndTime	48	static
+../src/hw_rtc.c:245:1:hw_rtc_DateToDaysCounter	48	static
+../src/hw_rtc.c:285:1:hw_rtc_SetDateAndTime	16	static
+../src/hw_rtc.c:319:1:hw_rtc_GetDateAndTime	0	static
+../src/hw_rtc.c:336:1:hw_rtc_ReturnPOSIXTime	0	static

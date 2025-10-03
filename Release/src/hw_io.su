@@ -1,0 +1,11 @@
+../src/hw_io.c:65:1:hw_io_AllPinsInputs	16	static
+../src/hw_io.c:107:1:hw_io_CpuPowerPinConfiguration	16	static
+../src/hw_io.c:125:1:hw_io_CpuPowerPinAction	0	static
+../src/hw_io.c:138:1:hw_io_ModemPowerPinConfiguration	16	static
+../src/hw_io.c:156:1:hw_io_ModemPowerPinAction	0	static
+../src/hw_io.c:168:1:hw_io_SensorPowerPinConfiguration	16	static
+../src/hw_io.c:186:1:hw_io_SensorPowerPinAction	0	static
+../src/hw_io.c:197:1:hw_io_SimCardChipSelectPinConfiguration	16	static
+../src/hw_io.c:215:1:hw_io_SimCardChipSelectPinAction	0	static
+../src/hw_io.c:230:1:hw_io_WatchDogConfig	16	static
+../src/hw_io.c:282:1:hw_io_WatchDogUpdate	8	static

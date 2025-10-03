@@ -1,0 +1,2589 @@
+/**
+  ******************************************************************************
+  * @file    consola.c
+  * @author  FRiq
+  * @version R3.0
+  * @date    05/02/2011
+  * @brief   Puerto de consola con 
+  *          Protocolo Ascii Apto para Descargar Archivo Logger via puerto serie
+  ******************************************************************************     
+  * <h2><center>&copy; COPYRIGHT ISINGSA </center></h2>
+  ******************************************************************************
+  */
+
+/* Includes ------------------------------------------------------------------*/
+#include "stm32f10x.h"
+#include "hw_config.h"
+#include "hw_pinmap.h"
+
+#include <stdio.h>
+#include <stdarg.h> 
+#include <string.h> 
+#include <ctype.h>
+#include <stdlib.h>
+
+#include "calendar.h"
+
+
+#include "analog.h"
+#include "hispeed.h"
+#include "ao.h"
+
+#include "dbase.h"
+#include "dbasetable.h"
+#include "configuration.h"
+// #include "commport.h"
+#include "mdbslv.h"
+#include "mdbsslv.h"
+
+#include "timestamp.h"
+
+
+/* Private typedef -----------------------------------------------------------*/
+
+/* Private define ------------------------------------------------------------*/
+
+#define _CONSOLA_XPRINT_
+
+/*
+ * VT100 characters definitions
+ * representation OCTAL
+NUL	000	Ignored on input (not stored in input buffer; see full duplex protocol).
+ENQ	005	Transmit answerback message.
+BEL	007	Sound bell tone from keyboard.
+BS	010	Move the cursor to the left one character position, unless it is at the left margin, in which case no action occurs.
+HT	011	Move the cursor to the next tab stop, or to the right margin if no further tab stops are present on the line.
+LF	012	This code causes a line feed or a new line operation. (See new line mode).
+VT	013	Interpreted as LF.
+FF	014	Interpreted as LF.
+CR	015	Move cursor to the left margin on the current line.
+SO	016	Invoke G1 character set, as designated by SCS control sequence.
+SI	017	Select G0 character set, as selected by ESC ( sequence.
+XON	021	Causes terminal to resume transmission.
+XOFF	023	Causes terminal to stop transmitted all codes except XOFF and XON.
+CAN	030	If sent during a control sequence, the sequence is immediately terminated and not executed. It also causes the error character to be displayed.
+SUB	032	Interpreted as CAN.
+ESC	033	Invokes a control sequence.
+DEL	177	Ignored on input (not stored in input buffer).
+*/
+
+#define BEL_byte 0x07
+#define BS_byte  0x08
+#define LF_byte  0x0A
+#define CR_byte  0x0D
+#define ESC_byte 0x1B
+
+/* Private macro -------------------------------------------------------------*/
+
+/* Private typedef   ---------------------------------------------------------*/
+
+typedef struct {
+	char *   ptr;
+	char     buffer[256];
+	uint32_t length;
+	boolean  flag;
+}debug_TypeDef;
+
+
+typedef struct {
+	char *   rxptr;
+	char     rxbuffer[64];
+	char     rxbyte;
+	boolean  rxflag;
+	char *   txptr;
+	char     txbuffer[1024];
+	char     txbyte;
+	uint32_t txlength;
+	uint32_t tosend;
+	boolean  txflag;
+}console_TypeDef;
+
+typedef enum {
+
+	MAIN_menu = 1,
+	MAIN_selection = 2,
+	FIRMWARE_menu = 3,
+	FIRMWARE_selection = 4,
+	IO_menu = 5,
+	IO_selection = 6,
+	RTC_menu = 7,
+	RTC_selection = 8,
+
+	IO_DI_menu = 20,
+	IO_DI_selection = 21,
+	IO_PI_menu = 22,
+	IO_PI_selection = 23,
+	IO_DO_menu = 24,
+	IO_DO_selection = 25,
+	IO_AI_menu = 26,
+	IO_AI_selection = 27,
+	IO_AO_menu = 28,
+	IO_AO_selection = 29,
+
+	RTC_DATE_TIME_EDITION_menu = 30,
+	RTC_DATE_TIME_EDITION_selection = 31,
+
+	COMMPORT_menu = 40,
+	COMMPORT_selection = 41,
+	COMMPORT_SETTINGS_menu = 42,
+	COMMPORT_SETTINGS_selection = 43,
+	COMMPORT_SETTINGS_store = 44,
+	COMMPORT_DIAGNOSTIC_selection = 45,
+
+	IO_DO_EDITION_menu = 50,
+	IO_DO_EDITION_selection = 51,
+	IO_AI_EDITION_menu = 52,
+	IO_AI_EDITION_selection = 53,
+	IO_AO_EDITION_menu = 54,
+	IO_AO_EDITION_selection = 55,
+	IO_PI_EDITION_menu = 56,
+	IO_PI_EDITION_selection = 57,
+	IO_PI_ACC_EDITION_menu = 58,
+
+	IO_PARAM_EDITION_menu = 60,
+	IO_PARAM_EDITION_selection = 61,
+	IO_FLOAT_PARAM_EDITION_menu = 62,
+	IO_FLOAT_PARAM_EDITION_selection = 63,
+
+	DIAGNOSTIC_menu = 70,
+	DIAGNOSTIC_selection = 71,
+	MODBUS_DIAGNOSTIC_selection = 73,
+	GPRS_DIAGNOSTIC_selection = 74,
+
+	MODBUS_menu = 80,
+	MODBUS_selection = 81,
+
+	MODBUS_LIST_menu = 84,
+	MODBUS_REGISTER_EDITION_menu = 85,
+	MODBUS_REGISTER_EDITION_selection = 86,
+	MODBUS_ID_menu = 87,
+	MODBUS_ID_selection = 88,
+	MODBUS_ID_edition = 89,
+	MODBUS_STATISTICS_menu = 90,
+	MODBUS_STATISTICS_selection = 91,
+
+	ASCII_EDITION_menu = 95,
+	ASCII_EDITION_selection = 96,
+
+
+}menus_Enum;
+
+typedef struct {
+	menus_Enum state;
+	menus_Enum retstate;
+	uint32_t   selected_option;
+	uint32_t   tenth;
+	uint32_t   old_tenth;
+	uint32_t   delta_t;
+	uint32_t   old_timeout;
+	uint32_t   timeout;
+	uint32_t   param_index;
+	uint32_t   param_value;
+	uint32_t   param_value_1;
+	uint32_t   param_value_2;
+	uint32_t   * param32_p;
+	float      float_param_value;
+	float      * float_param_p;
+	char	   ascii_param_1[32];
+	char	   ascii_param_2[32];
+	char	   ascii_param_3[32];
+	char	   * ascii_param_p;
+	char       strng[64];
+	boolean    rxflag;
+	boolean    debug_flag;
+	}menus_TypeDef;
+
+
+/* Private macro -------------------------------------------------------------*/
+
+/* Private variables ---------------------------------------------------------*/
+
+unsigned char * ptr;
+unsigned char * ptr1;
+unsigned char AsciiBuffer[64];
+
+console_TypeDef console_m;
+menus_TypeDef menumachine;
+debug_TypeDef debug_m;
+
+
+/* Private function prototypes -----------------------------------------------*/
+
+void main_WelcomeMessage(char * strng);
+void sprintf_Float(char * buffer, float f, int digits);
+// void main_Delay(uint32_t delay);
+
+/* Private functions ---------------------------------------------------------*/
+
+
+/*
+ * @brief  Inicializacion maquina de decodificacion de comandos ascii
+ * @param  None
+ * @retval None
+ */
+void
+console_TxCopy(char * strng, int32_t len)
+{
+int32_t i;
+
+	for(i=0;i<len;i++){
+		// USART_SendData(USART1, (uint8_t) c);
+		hw_usart_WriteByteToUART1((uint8_t)*strng);
+		strng++;
+		}
+}
+
+
+
+void
+console_StartDebug(void)
+{
+	debug_m.flag = TRUE;
+}
+
+void
+console_StopDebug(void)
+{
+	debug_m.flag = FALSE;
+}
+
+boolean
+console_GetDebug(void)
+{
+	return(debug_m.flag);
+}
+
+
+
+int32_t
+console_DebugStrng(uint8_t * debug_strng)
+{
+int32_t len;
+int32_t i;
+
+
+	debug_strng[255] = '\0';
+	// string length
+	len = strlen(debug_strng);
+
+	// do not debug
+	if(debug_m.flag== FALSE){
+		return(0);
+		}
+
+	if((debug_m.length == 0)||((debug_m.length+len) > 256)){
+		// start
+		strcpy(debug_m.buffer,debug_strng);
+		}else{
+		// add
+		strcat(debug_m.buffer,debug_strng);
+		}
+
+	// length
+	debug_m.length = strlen(debug_m.buffer);
+
+
+	// print string
+	for(i=0;i<debug_m.length;i++){
+		// USART_SendData(USART1, (uint8_t) c);
+		hw_usart_WriteByteToUART1((uint8_t)debug_m.buffer[i]);
+		}
+
+	len = debug_m.length;
+	// length
+	debug_m.length    = 0;
+	debug_m.buffer[0] = 0;
+
+	// return length
+	return(len);
+
+}
+
+
+
+/*
+ * @brief  Inicializacion maquina de decodificacion de comandos ascii
+ * @param  None
+ * @retval None
+ */
+
+void
+console_TxMachine(void)
+{
+uint32_t i;
+//uint32_t len;
+//char * ptr;
+
+	// Serial
+	for(i=0;i<console_m.txlength;i++){
+		// USART_SendData(USART1, (uint8_t) c);
+		hw_usart_WriteByteToUART1((uint8_t)console_m.txbuffer[i]);
+		}
+	// Network
+	//if(console_m.txlength!=0){
+	//	lte_ShellTx(console_m.txbuffer,console_m.txlength);
+	//	}
+	// And Reset
+	console_m.txlength = 0;
+
+}
+
+
+/*
+ * @brief  Inicializacion maquina de decodificacion de comandos ascii
+ * @param  None
+ * @retval None
+ */
+void
+console_RxMachineInit(void)
+{
+	console_m.rxptr = console_m.rxbuffer;
+
+	#ifdef _CONSOLE_PRINT_
+		sprintf(comm_strng,"\r\nCONSOLE INIT");
+	#endif
+}
+
+
+/**
+  * @brief  Maquina decodificadora de comandos por consola
+  * @param  None
+  * @retval None
+  */
+boolean
+console_SerialRxMachine(char * strng)
+{
+	// read rx character from comm1
+	console_m.rxflag = hw_usart_ReadByteFromUART1(COM1,(uint8_t*)&console_m.rxbyte);
+	// new character
+	if(console_m.rxflag==TRUE){
+		// end of string ?
+		if(console_m.rxbyte==CR_byte){
+			// Enter Key pressed, may be a new command
+			*console_m.rxptr = '\0';
+			// reset pointer to command buffer
+			console_m.rxptr  = console_m.rxbuffer;
+			// copy string
+			strcpy(strng,(const char *)console_m.rxbuffer);
+			// success
+			return(TRUE);
+			}
+		if(console_m.rxbyte==LF_byte){
+			// string incomplete
+			return(FALSE);
+			}
+		if((console_m.rxbyte!=CR_byte)||(console_m.rxbyte!=LF_byte)){
+			// Enter key not pressed yet
+			*console_m.rxptr++ = console_m.rxbyte;
+			// string incomplete
+			return(FALSE);
+			}
+		}// true
+	// string incomplete
+	return(FALSE);
+}
+
+
+/**
+  * @brief  Maquina decodificadora de comandos por consola
+  * @param  None
+  * @retval None
+  */
+/*
+boolean
+console_NetworkRxMachine(char * strng)
+{
+	// read rx character from comm1
+	console_m.rxflag = lte_ShellReadByteFromNetwork(COM1,(char*)&console_m.rxbyte);
+	// new character
+	if(console_m.rxflag==TRUE){
+		// end of string ?
+		if(console_m.rxbyte==CR_byte){
+			// Enter Key pressed, may be a new command
+			*console_m.rxptr = '\0';
+			// reset pointer to command buffer
+			console_m.rxptr  = console_m.rxbuffer;
+			// copy string
+			strcpy(strng,(const char *)console_m.rxbuffer);
+			// success
+			return(TRUE);
+			}
+		if(console_m.rxbyte==LF_byte){
+			// string incomplete
+			return(FALSE);
+			}
+		if((console_m.rxbyte!=CR_byte)||(console_m.rxbyte!=LF_byte)){
+			// Enter key not pressed yet
+			*console_m.rxptr++ = console_m.rxbyte;
+			// string incomplete
+			return(FALSE);
+			}
+		}// true
+	// string incomplete
+	return(FALSE);
+}
+*/
+
+/*---------------------------------------------------------------------------*/
+
+
+void
+console_ClearScreen(char * strng)
+{
+	sprintf(strng,"%c[2J",ESC_byte);
+}
+
+void
+console_CursorPosition(char * strng, uint32_t file, uint32_t column)
+{
+	sprintf(strng,"%c[%d;%dH",ESC_byte,(int)file,(int)column);
+}
+
+/*---------------------------------------------------------------------------*/
+
+
+/*
+ * @brief  Convierte un string con la representacion
+ *         de un numero en formato hexadecimal -->
+ *         en un numero binario
+ *         El string no puede ser superior a cuatro digitos
+ * @param  puntero al Ascii con el numero en formato hexadecimal
+ * @retval binario
+ *
+ */
+uint32_t
+console_AsciiToHexa(char * ptr)
+{
+uint32_t i;
+uint8_t  bindigit;
+uint32_t binvalue;
+
+	#ifdef _CONSOLE_PRINT_
+	 sprintf(comm_strng,"\r\nAsciiToHexa %s",ptr);
+	#endif
+
+	i = 0;
+	bindigit = 0;
+	binvalue = 0;
+	// Avanza hasta encontrar el caracter ascii NULO
+	while((*ptr != CR_byte)&&(i < 4)&&(*ptr != '\0')){
+		// digito ascii de 0 a 9
+		if((*ptr > 0x2F)&&(*ptr < 0x3A)){
+			bindigit = *ptr - '0';
+    		}
+		// digito 10 a 15 minuscula
+		if((*ptr > 0x60) &&(*ptr < 0x67)){
+			bindigit = *ptr - 'a' + 10;
+			}
+		// digito 10 a 15 mayuscula
+		if((*ptr > 0x40) && (*ptr < 0x47)){
+			bindigit = *ptr - 'A' + 10;
+			}
+		// comienzo del numero
+		if(*ptr == 'x'){
+			i = 0;
+			bindigit = 0;
+			binvalue = 0;
+			}
+		// nuevo digito
+		binvalue <<= 4;
+		binvalue += bindigit;
+		// proximo digito
+		bindigit = 0;
+		i++;
+		ptr++;
+		}
+
+	#ifdef _CONSOLE_PRINT_
+	 sprintf(comm_strng,"\r\n Bin 0x%x",(unsigned int)binvalue);
+	#endif
+
+	// devuelve binario
+	return(binvalue);
+}
+
+/**
+  * @brief  Read Ascii value and return binary value
+  * @param  Ascii pointer with numeric value
+  * @retval None
+  */
+uint32_t
+console_AsciiValueToBinay(unsigned char * ptr)
+{
+char     ascii[8];
+char *   ascii_ptr;
+uint32_t binary;
+uint32_t i;
+
+		#ifdef _CONSOLE_PRINT_
+		 sprintf(comm_strng,"\r\nAscii Value %s",ptr);
+		#endif
+		// pointer
+		ascii_ptr = ascii;
+		// character counter
+		i=0;
+		// Forward one position and store character until end of string or ASCII character ' '  ','  ';' 0x0D 0x0A
+		while((*ptr!=' ')&&(*ptr!=',')&&(*ptr!=';')&&(*ptr!=0x0D)&&(*ptr!=0x0A)&&(i<8)){
+            *ascii_ptr++ = *ptr++;
+            i++;
+			}
+		// end of string
+	    *ascii_ptr = '\0';
+		// value
+		binary = console_AsciiToHexa(ascii);
+		#ifdef _CONSOLE_PRINT_
+		 sprintf(comm_strng,"\r\nBinary Value %d",(int)binary);
+		#endif
+		// binary value
+		return(binary);
+}
+
+
+/*---------------------------------------------------------------------------*/
+
+
+int
+console_RTCMenu(char * strng)
+{
+calendar_date_time_TypeDef console_date;
+calendar_date_time_TypeDef console_time;
+char rtc_strng[64];
+int  len;
+
+	console_ClearScreen(rtc_strng);
+	strcpy(strng,rtc_strng);
+
+	console_CursorPosition(rtc_strng,1,1);
+	strcat(strng,rtc_strng);
+
+	sprintf(rtc_strng,"\r\n\tRELOJ CALENDARIO");
+	strcat(strng,rtc_strng);
+	sprintf(rtc_strng,"\r\n\r\n\t 1.Fecha");
+	strcat(strng,rtc_strng);
+
+	calendar_GetDateAndTime(&console_date);
+	sprintf(rtc_strng," %02d/%02d/%02d",(int)console_date.year,(int)console_date.month,(int)console_date.day);
+	strcat(strng,rtc_strng);
+	sprintf(rtc_strng,"\r\n\t 2.Hora ");
+	strcat(strng,rtc_strng);
+
+	calendar_GetDateAndTime(&console_time);
+	sprintf(rtc_strng," %02d:%02d:%02d",(int)console_time.hour,(int)console_time.min,(int)console_time.sec);
+	strcat(strng,rtc_strng);
+	sprintf(rtc_strng,"\r\n\t 3.Posix ");
+	strcat(strng,rtc_strng);
+	sprintf(rtc_strng," %d",(int)hw_rtc_ReturnPOSIXTime());
+	strcat(strng,rtc_strng);
+
+	sprintf(rtc_strng,"\r\n\n\t Seleccion: ");
+	strcat(strng,rtc_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_DateAndTimeEditionMenu(char * strng)
+{
+calendar_date_time_TypeDef console_time;
+char date_strng[64];
+int len;
+
+	console_ClearScreen(date_strng);
+	strcpy(strng,date_strng);
+	console_CursorPosition(date_strng,1,1);
+	strcat(strng,date_strng);
+
+	sprintf(date_strng,"\r\n\tAJUSTE RELOJ CALENDARIO");
+	strcat(strng,date_strng);
+	calendar_GetDateAndTime(&console_time);
+	sprintf(date_strng,"\r\n\r\n\tFecha %02d/%02d/%02d",(int)console_time.year,(int)console_time.month,(int)console_time.day);
+	strcat(strng,date_strng);
+	sprintf(date_strng,"\r\n\tHora %02d:%02d:%02d",(int)console_time.hour,(int)console_time.min,(int)console_time.sec);
+	strcat(strng,date_strng);
+	sprintf(date_strng,"\r\n\tIngrese YYYY/MM/DD-HH:MM:SS ");
+	strcat(strng,date_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+/*---------------------------------------------------------------------------*/
+
+
+int
+console_IOMenu(char * strng)
+{
+char io_strng[64];
+int len;
+
+	console_ClearScreen(io_strng);
+	strcpy(strng,io_strng);
+	console_CursorPosition(io_strng,1,1);
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\tENTRADAS / SALIDAS");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\r\n\t1.Entradas Digitales");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\t2.Entradas de Pulsos");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\t3.Salidas Digitales");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\t4.Entradas Analogicas");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\t5.Salidas Analogicas");
+	strcat(strng,io_strng);
+	sprintf(io_strng,"\r\n\n\t  Seleccion:");
+	strcat(strng,io_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IODIMenu(char * strng)
+{
+uint32_t i;
+char di_strng[64];
+int len;
+
+	console_ClearScreen(di_strng);
+	strcpy(strng,di_strng);
+	console_CursorPosition(di_strng,1,1);
+	strcat(strng,di_strng);
+
+	sprintf(di_strng,"\r\n\tENTRADAS DIGITALES");
+	strcat(strng,di_strng);
+
+	sprintf(di_strng,"\r\n\r\n\tDigital  ");
+	strcat(strng,di_strng);
+	for(i=0;i<4;i++){
+		sprintf(di_strng,"DI%d-",(int)i);
+		strcat(strng,di_strng);
+		}
+	sprintf(di_strng,"\r\n\tDigital  ");
+	strcat(strng,di_strng);
+	for(i=0;i<4;i++){
+		sprintf(di_strng,"  %d-",(int)hw_di_GetDI(i));
+		strcat(strng,di_strng);
+		}
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_IOPIMenu(char * strng)
+{
+uint32_t i;
+hispeed_TypeDef * hispeed_p;
+char bufferf[8];
+char pi_strng[64];
+int  len;
+
+	console_ClearScreen(pi_strng);
+	strcpy(strng,pi_strng);
+	console_CursorPosition(pi_strng,1,1);
+	strcat(strng,pi_strng);
+	sprintf(pi_strng,"\r\n\tENTRADAS DE PULSOS");
+	strcat(strng,pi_strng);
+	sprintf(pi_strng,"\r\n\r\n\tPIn");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		sprintf(pi_strng,"\tPI%d",(int)i);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tFlow");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->flow,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tFrec");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		sprintf(pi_strng,"\t%05d",(int)hw_extint_GetFrequency(i));
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tVol");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->volume,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tAcc");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		sprintf(pi_strng,"\t%05d",(int)hw_extint_GetAccum(i));
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tKt");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->Kt,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tKv");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->Kv,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tSetLO");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->setpointLO,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tSetHI");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->setpointHI,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+	sprintf(pi_strng,"\r\n\tdeadB");
+	strcat(strng,pi_strng);
+	for(i=0;i<4;i++){
+		hispeed_p = hispeed_GetPointer(i);
+		sprintf_Float(bufferf,hispeed_p->deadband,3);
+		sprintf(pi_strng,"\t%s",bufferf);
+		strcat(strng,pi_strng);
+		}
+
+	sprintf(pi_strng,"\r\n\n\tSeleccion: ");
+	strcat(strng,pi_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IOPIEditionMenu(char * strng, uint32_t indxi)
+{
+hispeed_TypeDef * hispeed_p;
+char asciif[8];
+char pi_strng[64];
+int len;
+
+	console_ClearScreen(pi_strng);
+	strcpy(strng,pi_strng);
+	console_CursorPosition(pi_strng,1,1);
+	strcat(strng,pi_strng);
+
+	sprintf(pi_strng,"\r\n\tENTRADA DE PULSOS %d",(int)indxi);
+
+	hispeed_p = hispeed_GetPointer(indxi);
+	sprintf_Float(asciif,hispeed_p->flow,3);
+	sprintf(pi_strng,"\r\n\r\n\t  Flow\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf(pi_strng,"\r\n\t  Frec\t%05d",(int)hw_extint_GetFrequency(indxi));
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->volume,3);
+	sprintf(pi_strng,"\r\n\t  Vol\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf(pi_strng,"\r\n\t1.Acc\t%05d",(int)hw_extint_GetAccum(indxi));
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->Kt,3);
+	sprintf(pi_strng,"\r\n\t2.Kt\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->Kv,3);
+	sprintf(pi_strng,"\r\n\t3.Kv\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->setpointLO,3);
+	sprintf(pi_strng,"\r\n\t4.SetLO\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->setpointHI,3);
+	sprintf(pi_strng,"\r\n\t5.SetHI\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf_Float(asciif,hispeed_p->deadband,3);
+	sprintf(pi_strng,"\r\n\t6.DeadB\t%s",asciif);
+	strcat(strng,pi_strng);
+	sprintf(pi_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,pi_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IODOMenu(char * strng)
+{
+uint32_t i;
+char do_strng[64];
+int len;
+
+	console_ClearScreen(do_strng);
+	strcpy(strng,do_strng);
+	console_CursorPosition(do_strng,1,1);
+	strcat(strng,do_strng);
+	sprintf(do_strng,"\r\n\tSALIDAS DIGITALES");
+	strcat(strng,do_strng);
+
+	sprintf(do_strng,"\r\n\r\n\tDigital  ");
+	strcat(strng,do_strng);
+	for(i=0;i<4;i++){
+		sprintf(do_strng,"Do%d-",(int)i);
+		strcat(strng,do_strng);
+		}
+	sprintf(do_strng,"\r\n\tDigital  ");
+	strcat(strng,do_strng);
+	for(i=0;i<4;i++){
+		sprintf(do_strng,"  %d-",(int)hw_do_GetDO(i));
+		strcat(strng,do_strng);
+		}
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+void
+console_IODOChangeValue(uint32_t param)
+{
+uint32_t console_do;
+
+	console_do = hw_do_GetDO(param);
+	if(console_do){
+		hw_do_SetDO(param,0);
+	}else{
+		hw_do_SetDO(param,1);
+	}
+}
+
+
+int
+console_IOAIMenu(char * strng)
+{
+uint32_t i;
+AI_TypeDef * analog_p;
+char bufferf[8];
+char ai_strng[64];
+int len;
+
+	console_ClearScreen(ai_strng);
+	strcpy(strng,ai_strng);
+	console_CursorPosition(ai_strng,1,1);
+	strcat(strng,ai_strng);
+
+	sprintf(ai_strng,"\r\n\tENTRADAS ANALOGICAS");
+	strcat(strng,ai_strng);
+	sprintf(ai_strng,"\r\n\r\n\tAIn");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		sprintf(ai_strng,"\tAI%d",(int)i);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tRaw");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf(ai_strng,"\t%d",(int)analog_p->mean_value);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tRawMin");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf(ai_strng,"\t%d",(int)analog_p->rawmin);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tRawMax");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf(ai_strng,"\t%d",(int)analog_p->rawmax);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tRawAdj");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf(ai_strng,"\t%d",(int)analog_p->adj_value);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tEu");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->eu_value,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tEuMin");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->eumin,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tEuMax");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->eumax,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tSetLO");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->setpointLO,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tSetHI");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->setpointHI,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+	sprintf(ai_strng,"\r\n\r\n\tDeadB");
+	strcat(strng,ai_strng);
+	for(i=0;i<5;i++){
+		analog_p = analog_GetPointer(i);
+		sprintf_Float(bufferf,analog_p->deadband,3);
+		sprintf(ai_strng,"\t%s",bufferf);
+		strcat(strng,ai_strng);
+		}
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IOAOMenu(char * strng)
+{
+uint32_t i;
+AO_TypeDef * analog_p;
+char  ao_strng[64];
+int len;
+
+	console_ClearScreen(ao_strng);
+	strcpy(strng,ao_strng);
+	console_CursorPosition(ao_strng,1,1);
+	strcat(strng,ao_strng);
+
+	sprintf(ao_strng,"\r\n\tSALIDAS ANALOGICAS");
+	strcat(strng,ao_strng);
+
+	sprintf(ao_strng,"\r\n\r\n\tAO - Raw - Rawmin - RawMax - Adj");
+	strcat(strng,ao_strng);
+	for(i=0;i<1;i++){
+		analog_p = ao_GetPointer(i);
+		sprintf(ao_strng,"\r\n\t%d - %d - %d - %d - %d",(int)i,(int)analog_p->Raw,(int)analog_p->Rawmin,(int)analog_p->RawMax,(int)analog_p->Adj);
+		strcat(strng,ao_strng);
+		}
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IOAIEditionMenu(char * strng, uint32_t indxi)
+{
+AI_TypeDef * analog_p;
+char asciif[8];
+char ao_strng[64];
+int  len;
+
+	console_ClearScreen(ao_strng);
+	strcpy(strng,ao_strng);
+	console_CursorPosition(ao_strng,1,1);
+	strcat(strng,ao_strng);
+
+	sprintf(ao_strng,"\r\n\tENTRADA ANALOGICA %d",(int)indxi);
+	strcat(strng,ao_strng);
+
+	analog_p = analog_GetPointer(indxi);
+
+	sprintf(ao_strng,"\r\n\r\n\t  Raw\t%05d",(int)analog_p->mean_value);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t  Adj\t%05d",(int)analog_p->adj_value);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->eu_value,3);
+	sprintf(ao_strng,"\r\n\t  Eu\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t1.Rawmin\t%05d",(int)analog_p->rawmin);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t2.RawMax\t%05d",(int)analog_p->rawmax);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->eumin,3);
+	sprintf(ao_strng,"\r\n\t3.EuMin\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->eumax,3);
+	sprintf(ao_strng,"\r\n\t4.EuMax\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->setpointLO,3);
+	sprintf(ao_strng,"\r\n\t5.SetLO\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->setpointHI,3);
+	sprintf(ao_strng,"\r\n\t6.SetHI\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf_Float(asciif,analog_p->deadband,3);
+	sprintf(ao_strng,"\r\n\t7.DeadB\t%s",asciif);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,ao_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IOAOEditionMenu(char * strng, uint32_t indxo)
+{
+AO_TypeDef * analog_p;
+char ao_strng[64];
+int len;
+
+	console_ClearScreen(ao_strng);
+	strcpy(strng,ao_strng);
+	console_CursorPosition(ao_strng,1,1);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\tSALIDA ANALOGICA");
+	strcat(strng,ao_strng);
+
+	analog_p = ao_GetPointer(indxo);
+
+	sprintf(ao_strng,"\r\n\r\n\t1.AO %d",(int)indxo);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t2.Raw %d",(int)analog_p->Raw);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t3.Rawmin %d",(int)analog_p->Rawmin);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t4.RawMax %d",(int)analog_p->RawMax);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\t5.Adj %d",(int)analog_p->Adj);
+	strcat(strng,ao_strng);
+	sprintf(ao_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,ao_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+/*---------------------------------------------------------------------------*/
+
+
+int
+console_IOParamEditionMenu(char * strng, uint32_t * param_p)
+{
+char param_strng[64];
+int  len;
+
+	console_ClearScreen(param_strng);
+	strcpy(strng,param_strng);
+	console_CursorPosition(param_strng,1,1);
+	strcat(strng,param_strng);
+	sprintf(param_strng,"\r\n\tEDICION PARAMETRO");
+	strcat(strng,param_strng);
+	sprintf(param_strng,"\r\n\r\n\t Valor Actual %d",(int)*param_p);
+	strcat(strng,param_strng);
+	sprintf(param_strng,"\r\n\n\t Ingrese nuevo valor: ");
+	strcat(strng,param_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_IOFloatParamEditionMenu(char * strng, char * ascii_float)
+{
+char param_strng[64];
+int  len;
+
+	console_ClearScreen(param_strng);
+	strcpy(strng,param_strng);
+	console_CursorPosition(param_strng,1,1);
+	strcat(strng,param_strng);
+
+	sprintf(param_strng,"\r\n\tEDICION PARAMETRO");
+	strcat(strng,param_strng);
+	sprintf(param_strng,"\r\n\r\n\t Valor Actual %s",ascii_float);
+	strcat(strng,param_strng);
+	sprintf(param_strng,"\r\n\n\t Ingrese nuevo valor: ");
+	strcat(strng,param_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ConfigParamEditionMenu(char * strng, uint32_t param)
+{
+uint32_t value;
+char prm_strng[64];
+int len;
+
+	console_ClearScreen(prm_strng);
+	strcpy(strng,prm_strng);
+	console_CursorPosition(prm_strng,1,1);
+	strcat(strng,prm_strng);
+	sprintf(prm_strng,"\r\n\tEDICION PARAMETRO");
+	strcat(strng,prm_strng);
+	value = GetdBaseInt(ZONA_V,param);
+	sprintf(prm_strng,"\r\n\r\n\t Direccion %d Valor %d",(int)param,(int)value);
+	strcat(strng,prm_strng);
+	sprintf(prm_strng,"\r\n\n\t Ingrese nuevo valor: ");
+	strcat(strng,prm_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_AsciiEditionMenu(char * strng, char * ascii_p)
+{
+char ascii_strng[64];
+int len;
+
+	console_ClearScreen(ascii_strng);
+	strcpy(strng,ascii_strng);
+	console_CursorPosition(ascii_strng,1,1);
+	strcat(strng,ascii_strng);
+	sprintf(ascii_strng,"\r\n\tEDICION STRING");
+	strcat(strng,ascii_strng);
+	sprintf(ascii_strng,"\r\n\r\n\t Valor Actual %s",ascii_p);
+	strcat(strng,ascii_strng);
+	sprintf(ascii_strng,"\r\n\n\t Ingrese nuevo valor: ");
+	strcat(strng,ascii_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+/*---------------------------------------------------------------------------*/
+// Communication Settings
+
+
+/*
+
+int
+console_CommPortMenu(char * strng)
+{
+char comm_strng[64];
+int len;
+
+	console_ClearScreen(comm_strng);
+	strcpy(strng,comm_strng);
+	console_CursorPosition(comm_strng,1,1);
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\tCOMUNICACIONES\r\n ");
+	strcat(strng,comm_strng);
+
+	sprintf(comm_strng,"\r\n\t1.Puerto 1");
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\t2.Puerto 2");
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\t3.Puerto 3");
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\t4.Puerto 4");
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,comm_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_CommPortSettingsMenu(char * strng, uint32_t port)
+{
+commport_TypeDef * comm_p;
+char comm_strng[64];
+int len;
+
+	console_ClearScreen(comm_strng);
+	strcpy(strng,comm_strng);
+	console_CursorPosition(comm_strng,1,1);
+	strcat(strng,comm_strng);
+
+	sprintf(comm_strng,"\r\nPUERTO %d\r\n",(int)(port+1));
+	strcat(strng,comm_strng);
+
+	// CommPort Setting
+	comm_p = commport_GetConfiguration(port);
+
+	// Mode
+	sprintf(comm_strng,"\r\n\t1.Modo = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->mode,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->mode,"DIRECT")==0){
+		sprintf(comm_strng,"DIRECTO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->mode,"FORWARD")==0){
+		sprintf(comm_strng,"RETRANSMISION");
+		strcat(strng,comm_strng);
+		}
+	// Protocol
+	sprintf(comm_strng,"\r\n\t2.Protocolo = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->protocol,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->protocol,"RTU")==0){
+		sprintf(comm_strng,"RTU");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->protocol,"ASCII")==0){
+		sprintf(comm_strng,"ASCII");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->protocol,"ENRON")==0){
+		sprintf(comm_strng,"ENRON");
+		strcat(strng,comm_strng);
+		}
+	// BaudRate
+	sprintf(comm_strng,"\r\n\t3.Velocidad = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->baudrate,"NONE")==0){
+		sprintf(comm_strng,"NINGUNA");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"1200")==0){
+		sprintf(comm_strng,"1200_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"2400")==0){
+		sprintf(comm_strng,"2400_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"4800")==0){
+		sprintf(comm_strng,"4800_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"9600")==0){
+		sprintf(comm_strng,"9600_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"14400")==0){
+		sprintf(comm_strng,"14400_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"19200")==0){
+		sprintf(comm_strng,"19200_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"38400")==0){
+		sprintf(comm_strng,"38400_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"57600")==0){
+		sprintf(comm_strng,"57600_BPS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->baudrate,"115200")==0){
+		sprintf(comm_strng,"115200_BPS");
+		strcat(strng,comm_strng);
+		}
+	// Word Length
+	sprintf(comm_strng,"\r\n\t4.Longitud = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->length,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->length,"7")==0){
+		sprintf(comm_strng,"7_BITS");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->length,"8")==0){
+		sprintf(comm_strng,"8_BITS");
+		strcat(strng,comm_strng);
+		}
+	// Parity
+	sprintf(comm_strng,"\r\n\t5.Paridad = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->parity,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->parity,"EVEN")==0){
+		sprintf(comm_strng,"PAR");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->parity,"ODD")==0){
+		sprintf(comm_strng,"IMPAR");
+		strcat(strng,comm_strng);
+		}
+	// Stop Bits
+	sprintf(comm_strng,"\r\n\t6.BitsStop = ");
+	strcat(strng,comm_strng);
+	if(strcmp(comm_p->stopbits,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->stopbits,"1")==0){
+		sprintf(comm_strng,"UNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->stopbits,"2")==0){
+		sprintf(comm_strng,"DOS");
+		strcat(strng,comm_strng);
+		}
+	// Flow Control
+	sprintf(comm_strng,"\r\n\t7.ControlFlujo = ");
+	if(strcmp(comm_p->flow,"NONE")==0){
+		sprintf(comm_strng,"NINGUNO");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->flow,"HARD")==0){
+		sprintf(comm_strng,"HARDWARE");
+		strcat(strng,comm_strng);
+		}
+	if(strcmp(comm_p->flow,"SOFT")==0){
+		sprintf(comm_strng,"SOFTWARE");
+		strcat(strng,comm_strng);
+		}
+	// Default
+	sprintf(comm_strng,"\r\n\t8.ValoresDeFabrica");
+	strcat(strng,comm_strng);
+	// Save
+	sprintf(comm_strng,"\r\n\t9.Guardar");
+	strcat(strng,comm_strng);
+	// Diagnostic
+	sprintf(comm_strng,"\r\n\t10.Diagnostico");
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,comm_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_CommPortSaveMenu(char * strng)
+{
+char comm_strng[64];
+int  len;
+
+	console_ClearScreen(comm_strng);
+	strcpy(strng,comm_strng);
+	console_CursorPosition(comm_strng,1,1);
+	strcat(strng,comm_strng);
+	sprintf(comm_strng,"\r\n\tCONFIGURACION PUERTOS GUARDADA");
+	strcat(strng,comm_strng);
+	// Configuration Saved
+	config_SaveCommSettings();
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+*/
+
+
+/*---------------------------------------------------------------------------*/
+
+int
+console_ModbusConfigurationMenu(char * strng)
+{
+char mdb_strng[64];
+int  len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tMODBUS");
+	strcat(strng,mdb_strng);
+
+	sprintf(mdb_strng,"\r\n\r\n\t1.Listar Datos ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t2.Guardar Datos ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t3.Recuperar Datos ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t4.Recuperar Fabrica ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t5.Numero Dispositivo ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t6.Estadisticas ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusIDMenu(char * strng)
+{
+int len;
+char mdb_strng[64];
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tMODBUS ID");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\r\n\t1.Nr Dispositivo %d",(int)mdbsslv_GetModBusID());
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusIDEditionMenu(char * strng)
+{
+uint32_t idvalue;
+char mdb_strng[64];
+int len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tEDICION NUMERO DE DISPOSITIVO");
+	strcat(strng,mdb_strng);
+	idvalue = mdbsslv_GetModBusID();
+	sprintf(mdb_strng,"\r\n\r\n\t Valor Actual %d",(int)idvalue);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t Ingrese nuevo valor: ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusStatisticsMenu(char * strng)
+{
+char mdb_strng[32];
+int  len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tESTADISTICAS");
+	strcat(strng,mdb_strng);
+
+	sprintf(mdb_strng,"\r\n\r\n\t1.Puerto COMM2 ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t2.Red Movil ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t3.Puerto COMM4 ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\t4.Reset Contadores ");
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\n\t  Seleccion: ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusStatisticsComm2(char * strng)
+{
+char mdb_strng[64];
+int len;
+struct MdBusPerformance_st * performance_p;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\nESTADISTICAS COMM2");
+	strcat(strng,mdb_strng);
+
+	performance_p = mdbsslv_GetPerformancePtr(2);
+
+	sprintf(mdb_strng,"\r\n\n\tTx Globales %d",(int)performance_p->GlobalFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tTx Propias  %d",(int)performance_p->OurFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tError Check %d",(int)performance_p->CheckErrors);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tFuera Rango %d",(int)performance_p->RangeErrors);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\n\tr.REGRESAR: ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusStatisticsLte(char * strng)
+{
+char mdb_strng[64];
+int len;
+struct MdBusPerformance_st * performance_p;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\nESTADISTICAS RED MOVIL");
+	strcat(strng,mdb_strng);
+
+	performance_p = mdbsslv_GetPerformancePtr(3);
+
+	sprintf(mdb_strng,"\r\n\n\tTx Globales %d",(int)performance_p->GlobalFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tTx Propias  %d",(int)performance_p->OurFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tError Check %d",(int)performance_p->CheckErrors);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tFuera Rango %d",(int)performance_p->RangeErrors);
+	strcat(strng,mdb_strng);
+
+	sprintf(mdb_strng,"\r\n\n\tr.REGRESAR:  ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModBusStatisticsComm4(char * strng)
+{
+char mdb_strng[64];
+int len;
+struct MdBusPerformance_st * performance_p;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\nESTADISTICAS COMM4");
+	strcat(strng,mdb_strng);
+
+
+	performance_p = mdbsslv_GetPerformancePtr(4);
+
+	sprintf(mdb_strng,"\r\n\n\tTx Globales %d",(int)performance_p->GlobalFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tTx Propias  %d",(int)performance_p->OurFrames);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tError Check %d",(int)performance_p->CheckErrors);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tFuera Rango %d",(int)performance_p->RangeErrors);
+	strcat(strng,mdb_strng);
+
+	sprintf(mdb_strng,"\r\n\nr.REGRESAR:  ");
+	strcat(strng,mdb_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+int
+console_ModbusList(char * strng)
+{
+char mdb_strng[64];
+int  len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tREGISTROS MODBUS\r\n ");
+	strcat(strng,mdb_strng);
+
+	dbasetable_ShowConfig();
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_SaveConfig(char * strng)
+{
+char mdb_strng[64];
+int len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tCONFIGURACION MODBUS GUARDADA");
+	strcat(strng,mdb_strng);
+	config_SaveModbusConfiguration();
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_RestoreConfig(char * strng)
+{
+char mdb_strng[64];
+int len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tCONFIGURACION MODBUS RECUPERADA");
+	config_RestoreModbusConfiguration();
+	dbasetable_Download();
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+int
+console_FactoryConfig(char * strng)
+{
+char mdb_strng[64];
+int len;
+
+	console_ClearScreen(mdb_strng);
+	strcpy(strng,mdb_strng);
+	console_CursorPosition(mdb_strng,1,1);
+	strcat(strng,mdb_strng);
+	sprintf(mdb_strng,"\r\n\tCONFIGURACION MODBUS DE FABRICA");
+	strcat(strng,mdb_strng);
+	dbasetable_SetManufacturerConfig();
+	dbasetable_Upload();
+	config_SaveModbusConfiguration();
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+/*---------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*/
+
+int
+console_WelcomeMessage(char * strng)
+{
+char welcome_strng[32];
+int len;
+
+	console_ClearScreen(welcome_strng);
+	strcpy(strng,welcome_strng);
+	console_CursorPosition(welcome_strng,1,1);
+	strcat(strng,welcome_strng);
+
+	main_WelcomeMessage(strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+/*---------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*/
+
+
+int
+console_MainMenu(char * strng)
+{
+char main_strng[32];
+int len;
+
+	console_ClearScreen(main_strng);
+	strcpy(strng,main_strng);
+	console_CursorPosition(main_strng,1,1);
+	strcat(strng,main_strng);
+
+	sprintf(main_strng,"\r\n\r\n\tCPG100");
+	strcat(strng,main_strng);
+	sprintf(main_strng,"\r\n\r\n\t1.Firmware");
+	strcat(strng,main_strng);
+	sprintf(main_strng,"\r\n\t2.Entradas/Salidas");
+	strcat(strng,main_strng);
+	sprintf(main_strng,"\r\n\t3.Reloj");
+	strcat(strng,main_strng);
+	//sprintf(main_strng,"\r\n\t4.Puertos De Comunicaciones");
+	//strcat(strng,main_strng);
+	sprintf(main_strng,"\r\n\t5.Protocolo Modbus");
+	strcat(strng,main_strng);
+	sprintf(main_strng,"\r\n\n\t  Seleccion:");
+	strcat(strng,main_strng);
+
+	len = strlen(strng);
+	return(len);
+
+}
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+
+void
+console_MenuMachineInit(void)
+{
+	console_RxMachineInit();
+	menumachine.state = MAIN_menu;
+}
+
+
+void
+console_MenuMachine(void)
+{
+AI_TypeDef * analogi_p;
+AO_TypeDef * analogo_p;
+hispeed_TypeDef * hispeed_p;
+// commport_TypeDef * comm_p;
+
+
+	// read thousandth counter
+	menumachine.tenth = hw_tim_GetTenthCounter();
+
+	menumachine.delta_t = 0;
+	if(menumachine.tenth > menumachine.old_tenth){
+		menumachine.delta_t = menumachine.tenth - menumachine.old_tenth;
+		}
+	if(menumachine.old_tenth > menumachine.tenth){
+		menumachine.delta_t = 0x80000000 + menumachine.tenth - menumachine.old_tenth;
+		}
+	menumachine.timeout += menumachine.delta_t;
+	menumachine.old_tenth = menumachine.tenth;
+
+	// Print if data
+	console_TxMachine();
+
+  	// Console Serial RxD Machine
+	menumachine.rxflag = console_SerialRxMachine(menumachine.strng);
+
+	//if(menumachine.rxflag == FALSE){
+	// Console Network RxD Machine
+	//	menumachine.rxflag = console_NetworkRxMachine(menumachine.strng);
+	//	}
+
+	switch(menumachine.state){
+
+	// print main menu
+	case MAIN_menu:
+
+		console_m.txlength = console_MainMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		menumachine.state = MAIN_selection;
+		break;
+
+	// wait for selected option or timeout
+	case MAIN_selection:
+
+		// same state
+		menumachine.state = MAIN_selection;
+
+		if((menumachine.rxflag == TRUE)&&(strcmp(menumachine.strng,"1")==0)){
+			menumachine.state = FIRMWARE_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.state = IO_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.state = RTC_menu;
+			}
+		//if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+		//	menumachine.state = COMMPORT_menu;
+		//	}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.state = MODBUS_menu;
+			}
+		if(menumachine.timeout > 300){
+			menumachine.timeout = 0;
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+
+	case RTC_menu:
+		menumachine.state = RTC_selection;
+		console_m.txlength = console_RTCMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case RTC_selection:
+
+		menumachine.state = RTC_selection;
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.state = RTC_DATE_TIME_EDITION_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.state = RTC_DATE_TIME_EDITION_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MAIN_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = RTC_menu;
+			}
+
+		break;
+
+	case RTC_DATE_TIME_EDITION_menu:
+		menumachine.state = RTC_DATE_TIME_EDITION_selection;
+		console_m.txlength  = console_DateAndTimeEditionMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case RTC_DATE_TIME_EDITION_selection:
+		if((menumachine.rxflag == TRUE)&&(strlen(menumachine.strng)>6)){
+			calendar_WriteDateAndTime((unsigned char *)menumachine.strng);
+			menumachine.state = RTC_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = RTC_menu;
+			}
+		if(menumachine.timeout > 300){
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+	case FIRMWARE_menu:
+		console_m.txlength  = console_WelcomeMessage(console_m.txbuffer);
+		menumachine.state = FIRMWARE_selection;
+		menumachine.timeout = 0;
+		break;
+
+	case FIRMWARE_selection:
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MAIN_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+	case IO_menu:
+		menumachine.state = IO_selection;
+		console_m.txlength  = console_IOMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_selection:
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.state = IO_DI_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.state = IO_PI_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.state = IO_DO_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.state = IO_AI_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.state = IO_AO_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MAIN_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+	case IO_DI_menu:
+		menumachine.state = IO_DI_selection;
+		console_m.txlength  = console_IODIMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_DI_selection:
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_DI_menu;
+			}
+		break;
+
+	case IO_PI_menu:
+		menumachine.state = IO_PI_selection;
+		console_m.txlength  = console_IOPIMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_PI_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_index = atoi(menumachine.strng);
+			if(menumachine.param_index < 4){
+				menumachine.state = IO_PI_EDITION_menu;
+				}
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_PI_menu;
+			}
+		break;
+
+	case IO_PI_EDITION_menu:
+		menumachine.state = IO_PI_EDITION_selection;
+		console_m.txlength  = console_IOPIEditionMenu(console_m.txbuffer,menumachine.param_index);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_PI_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_ACC_EDITION_menu;
+			menumachine.param_value = hw_extint_GetAccum(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &menumachine.param_value;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_menu;
+			hispeed_p = hispeed_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &hispeed_p->Kt;
+			sprintf_Float(menumachine.ascii_param_1,hispeed_p->Kt,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_menu;
+			hispeed_p = hispeed_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &hispeed_p->Kv;
+			sprintf_Float(menumachine.ascii_param_1,hispeed_p->Kv,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_menu;
+			hispeed_p = hispeed_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &hispeed_p->setpointLO;
+			sprintf_Float(menumachine.ascii_param_1,hispeed_p->setpointLO,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_menu;
+			hispeed_p = hispeed_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &hispeed_p->setpointHI;
+			sprintf_Float(menumachine.ascii_param_1,hispeed_p->setpointHI,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='6')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_PI_menu;
+			hispeed_p = hispeed_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &hispeed_p->deadband;
+			sprintf_Float(menumachine.ascii_param_1,hispeed_p->deadband,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_AI_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_AI_menu;
+			}
+		break;
+
+
+	case IO_PI_ACC_EDITION_menu:
+
+		hw_extint_AccumPreset(menumachine.param_index,menumachine.param_value);
+		menumachine.state = IO_PI_menu;
+		menumachine.timeout = 0;
+		break;
+
+
+	case IO_DO_menu:
+		menumachine.state = IO_DO_selection;
+		console_m.txlength  = console_IODOMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_DO_selection:
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_index = atoi(menumachine.strng);
+			if(menumachine.param_index < 4){
+				console_IODOChangeValue(menumachine.param_index);
+				}
+			menumachine.state = IO_DO_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_DO_menu;
+			}
+		break;
+
+	case IO_AI_menu:
+		menumachine.state = IO_AI_selection;
+		console_m.txlength  = console_IOAIMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_AI_selection:
+		// same state
+		menumachine.state = IO_AI_selection;
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_index = atoi(menumachine.strng);
+			if(menumachine.param_index < 5){
+				menumachine.state = IO_AI_EDITION_menu;
+				}
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_AI_menu;
+			}
+		break;
+
+	case IO_AO_menu:
+		menumachine.state = IO_AO_selection;
+		console_m.txlength  = console_IOAOMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_AO_selection:
+		// same state
+		menumachine.state = IO_AO_selection;
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_index = atoi(menumachine.strng);
+			if(menumachine.param_index < 2){
+				menumachine.state = IO_AO_EDITION_menu;
+				}
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_AO_menu;
+			}
+		break;
+
+	case IO_AI_EDITION_menu:
+		menumachine.state = IO_AI_EDITION_selection;
+		console_m.txlength  = console_IOAIEditionMenu(console_m.txbuffer,menumachine.param_index);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_AI_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &analogi_p->rawmin;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &analogi_p->rawmax;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &analogi_p->eumin;
+			sprintf_Float(menumachine.ascii_param_1,analogi_p->eumin,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &analogi_p->eumax;
+			sprintf_Float(menumachine.ascii_param_1,analogi_p->eumax,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &analogi_p->setpointLO;
+			sprintf_Float(menumachine.ascii_param_1,analogi_p->setpointLO,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='6')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &analogi_p->setpointHI;
+			sprintf_Float(menumachine.ascii_param_1,analogi_p->setpointHI,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='7')){
+			menumachine.state    = IO_FLOAT_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AI_menu;
+			analogi_p = analog_GetPointer(menumachine.param_index);
+			menumachine.float_param_p = &analogi_p->deadband;
+			sprintf_Float(menumachine.ascii_param_1,analogi_p->deadband,3);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_AI_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_AI_menu;
+			}
+		break;
+
+
+	case IO_AO_EDITION_menu:
+		menumachine.state = IO_AO_EDITION_selection;
+		console_m.txlength  = console_IOAOEditionMenu(console_m.txbuffer,menumachine.param_index);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_AO_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AO_menu;
+			analogo_p = ao_GetPointer(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &analogo_p->Rawmin;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AO_menu;
+			analogo_p = ao_GetPointer(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &analogo_p->RawMax;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.state    = IO_PARAM_EDITION_menu;
+			menumachine.retstate = IO_AO_menu;
+			analogo_p = ao_GetPointer(menumachine.param_index);
+			menumachine.param32_p = (uint32_t *) &analogo_p->Adj;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = IO_AO_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = IO_AO_menu;
+			}
+
+		break;
+
+	case IO_PARAM_EDITION_menu:
+		menumachine.state = IO_PARAM_EDITION_selection;
+		console_m.txlength  = console_IOParamEditionMenu(console_m.txbuffer,menumachine.param32_p);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_PARAM_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_value = atoi(menumachine.strng);
+			*menumachine.param32_p = menumachine.param_value;
+			menumachine.state = menumachine.retstate;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = menumachine.retstate;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = menumachine.retstate;
+			}
+
+		break;
+
+
+	case IO_FLOAT_PARAM_EDITION_menu:
+		menumachine.state = IO_FLOAT_PARAM_EDITION_selection;
+		console_m.txlength  = console_IOFloatParamEditionMenu(console_m.txbuffer,menumachine.ascii_param_1);
+		menumachine.timeout = 0;
+		break;
+
+	case IO_FLOAT_PARAM_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.float_param_value = atoff(menumachine.strng);
+			sprintf_Float(menumachine.ascii_param_1,menumachine.float_param_value,3);
+			*menumachine.float_param_p = menumachine.float_param_value;
+			menumachine.state = menumachine.retstate;
+			}
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = menumachine.retstate;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = menumachine.retstate;
+			}
+
+		break;
+
+/*
+	case COMMPORT_menu:
+		console_m.txlength  = console_CommPortMenu(console_m.txbuffer);
+		menumachine.state = COMMPORT_selection;
+		menumachine.timeout = 0;
+		break;
+
+	case COMMPORT_selection:
+
+		menumachine.state = COMMPORT_selection;
+
+		// CommPort 2
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.param_index = atoi(menumachine.strng);
+			menumachine.param_index--;
+			menumachine.state = COMMPORT_SETTINGS_menu;
+			}
+		// CommPort 3
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.param_index = atoi(menumachine.strng);
+			menumachine.param_index--;
+			menumachine.state = COMMPORT_SETTINGS_menu;
+			}
+		// CommPort 4
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.param_index = atoi(menumachine.strng);
+			menumachine.param_index--;
+			menumachine.state = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MAIN_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+
+	case COMMPORT_SETTINGS_menu:
+		console_m.txlength  = console_CommPortSettingsMenu(console_m.txbuffer,menumachine.param_index);
+		menumachine.state = COMMPORT_SETTINGS_selection;
+		menumachine.timeout = 0;
+		break;
+
+	case COMMPORT_SETTINGS_selection:
+
+		comm_p = commport_GetConfiguration(menumachine.param_index);
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.ascii_param_p    = comm_p->mode;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.ascii_param_p    = comm_p->protocol;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.ascii_param_p    = comm_p->baudrate;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			menumachine.ascii_param_p    = comm_p->length;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.ascii_param_p    = comm_p->parity;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='6')){
+			menumachine.ascii_param_p    = comm_p->stopbits;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='7')){
+			menumachine.ascii_param_p    = comm_p->flow;
+			menumachine.state    = ASCII_EDITION_menu;
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='8')){
+			commport_DefaultConfiguration(menumachine.param_index);
+			menumachine.retstate = COMMPORT_SETTINGS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='9')){
+			// Save Configuration
+			console_m.txlength  = console_CommPortSaveMenu(console_m.txbuffer);
+			// Reconfigure Communication Port
+			commport_CommSetting(menumachine.param_index);
+			menumachine.timeout = 85;
+			menumachine.state = COMMPORT_SETTINGS_selection;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')&&(menumachine.strng[1]=='0')){
+			mdbsslv_SetDiagnostic(menumachine.param_index);
+			menumachine.state = COMMPORT_DIAGNOSTIC_selection;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = COMMPORT_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = COMMPORT_menu;
+			}
+
+		break;
+
+	case COMMPORT_DIAGNOSTIC_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			mdbsslv_SetDiagnostic(menumachine.param_index);
+			menumachine.state = MAIN_menu;
+			}
+		break;
+*/
+
+	case MODBUS_menu:
+		console_m.txlength  = console_ModbusConfigurationMenu(console_m.txbuffer);
+		menumachine.state = MODBUS_selection;
+		menumachine.timeout = 0;
+		break;
+
+	case MODBUS_selection:
+		// List
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			console_m.txlength  = console_ModbusList(console_m.txbuffer);
+			menumachine.timeout = 0;
+			menumachine.state = MODBUS_LIST_menu;
+			}
+		// Save
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			console_m.txlength  = console_SaveConfig(console_m.txbuffer);
+			menumachine.state = MODBUS_selection;
+			}
+		// Restore
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			console_m.txlength  = console_RestoreConfig(console_m.txbuffer);
+			menumachine.state = MODBUS_selection;
+			}
+		// Factory
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			console_m.txlength  = console_FactoryConfig(console_m.txbuffer);
+			menumachine.state = MODBUS_selection;
+			}
+		// ModBus ID
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='5')){
+			menumachine.timeout = 0;
+			menumachine.state = MODBUS_ID_menu;
+			}
+		// Performance
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='6')){
+			menumachine.timeout = 0;
+			console_m.txlength  = console_ModBusStatisticsMenu(console_m.txbuffer);
+			menumachine.state = MODBUS_STATISTICS_selection;
+			}
+		// Return
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MAIN_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = MAIN_menu;
+			}
+		break;
+
+
+	case MODBUS_ID_menu:
+
+		console_m.txlength  = console_ModBusIDMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		menumachine.state = MODBUS_ID_selection;
+		break;
+
+	case MODBUS_ID_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			console_m.txlength  = console_ModBusIDEditionMenu(console_m.txbuffer);
+			menumachine.timeout = 0;
+			menumachine.state    = MODBUS_ID_edition;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MODBUS_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state = MODBUS_menu;
+			}
+		break;
+
+	case MODBUS_ID_edition:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_value = atoi(menumachine.strng);
+			mdbsslv_SetModBusID(menumachine.param_value);
+			menumachine.state    = MODBUS_ID_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.timeout = 0;
+			menumachine.state = MODBUS_menu;
+			}
+		if(menumachine.timeout > 300){
+			menumachine.state = MODBUS_menu;
+			}
+		break;
+
+	case MODBUS_STATISTICS_menu:
+		console_m.txlength  = console_ModBusStatisticsMenu(console_m.txbuffer);
+		menumachine.timeout = 0;
+		menumachine.state = MODBUS_STATISTICS_selection;
+
+		break;
+
+	case MODBUS_STATISTICS_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MODBUS_menu;
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='1')){
+			menumachine.timeout = 0;
+			console_m.txlength  = console_ModBusStatisticsComm2(console_m.txbuffer);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='2')){
+			menumachine.timeout = 0;
+			console_m.txlength  = console_ModBusStatisticsLte(console_m.txbuffer);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='3')){
+			menumachine.timeout = 0;
+			console_m.txlength  = console_ModBusStatisticsComm4(console_m.txbuffer);
+			}
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='4')){
+			 mdbsslv_ResetPerformance2();
+			 mdbsslv_ResetPerformance3();
+			 mdbsslv_ResetPerformance4();
+			 menumachine.timeout = 0;
+			}
+		/*
+		if(((menumachine.timeout % 50)==0)&&(menumachine.old_timeout!=menumachine.timeout)){
+			console_m.txlength  = console_ModBusStatisticsMenu(console_m.txbuffer);
+			menumachine.old_timeout = menumachine.timeout;
+			}
+		*/
+		if(menumachine.timeout > 150){
+			menumachine.state = MODBUS_STATISTICS_menu;
+			}
+		break;
+
+
+	case MODBUS_LIST_menu:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_value = atoi(menumachine.strng);
+			// *menumachine.param32_p = menumachine.param_value;
+			menumachine.retstate = MODBUS_menu;
+			menumachine.state = MODBUS_REGISTER_EDITION_menu;
+			}
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state =  MODBUS_menu;
+			}
+		if(menumachine.timeout > 150){
+			menumachine.state =  MODBUS_menu;
+			}
+
+		break;
+
+	case MODBUS_REGISTER_EDITION_menu:
+		menumachine.state = MODBUS_REGISTER_EDITION_selection;
+		console_m.txlength  = console_ConfigParamEditionMenu(console_m.txbuffer,menumachine.param_value);
+		menumachine.timeout = 0;
+		break;
+
+	case MODBUS_REGISTER_EDITION_selection:
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]!='r')){
+			menumachine.param_value_1 = atoi(menumachine.strng);
+			SetdBaseInt(ZONA_V,menumachine.param_value,menumachine.param_value_1);
+			dbasetable_Download();
+			menumachine.state = MODBUS_LIST_menu;
+			}
+
+		if((menumachine.rxflag == TRUE)&&(menumachine.strng[0]=='r')){
+			menumachine.state = MODBUS_menu;
+			}
+		if(menumachine.timeout > 300){
+			menumachine.state = MODBUS_menu;
+			}
+
+		break;
+
+
+	case ASCII_EDITION_menu:
+		menumachine.state = ASCII_EDITION_selection;
+		console_m.txlength  = console_AsciiEditionMenu(console_m.txbuffer,menumachine.ascii_param_p);
+		menumachine.timeout = 0;
+		break;
+
+	case ASCII_EDITION_selection:
+
+		if(menumachine.rxflag == TRUE){
+			strcpy(menumachine.ascii_param_p,menumachine.strng);
+			menumachine.state = menumachine.retstate;
+			}
+		if(menumachine.timeout > 300){
+			menumachine.state = menumachine.retstate;
+			}
+
+		break;
+
+
+
+	default:
+		// reset Console RxD Machine
+		console_RxMachineInit();
+		menumachine.state = MAIN_menu;
+		break;
+
+	}
+}
+
+
+

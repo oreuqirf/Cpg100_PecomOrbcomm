@@ -1,0 +1,4 @@
+../src/hw_lpmode.c:36:1:hw_lpmode_AllPeripheralsPowerDown	8	static
+../src/hw_lpmode.c:90:1:hw_lpmode_StopMode	0	static
+../src/hw_lpmode.c:99:1:hw_lpmode_ReconfigureRTCAlarm	32	static
+../src/hw_lpmode.c:161:1:hw_lpmode_ConfigureRTCAlarm	32	static

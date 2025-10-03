@@ -1,0 +1,4 @@
+../src/hw_lpmode.c:36:1:hw_lpmode_AllPeripheralsPowerDown	1
+../src/hw_lpmode.c:90:1:hw_lpmode_StopMode	1
+../src/hw_lpmode.c:99:1:hw_lpmode_ReconfigureRTCAlarm	3
+../src/hw_lpmode.c:161:1:hw_lpmode_ConfigureRTCAlarm	2

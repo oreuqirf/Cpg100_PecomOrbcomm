@@ -1,0 +1,2 @@
+../src/hw_dac.c:37:1:hw_dac_Configuration	32	static
+../src/hw_dac.c:90:1:hw_dac_ChannelUpdate	8	static

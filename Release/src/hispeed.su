@@ -1,0 +1,4 @@
+../src/hispeed.c:51:1:hispeed_FlowVolumeUpdate	16	static
+../src/hispeed.c:69:1:hispeed_GetFlow	0	static
+../src/hispeed.c:76:1:hispeed_GetVolume	0	static
+../src/hispeed.c:83:1:hispeed_GetPointer	0	static

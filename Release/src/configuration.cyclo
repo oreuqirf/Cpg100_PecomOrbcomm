@@ -1,0 +1,12 @@
+../src/configuration.c:70:1:config_GetStruct	1
+../src/configuration.c:77:1:config_ReplaceSpaceBarWithEndOfString	3
+../src/configuration.c:97:1:config_SaveGprsConfiguration	1
+../src/configuration.c:112:1:config_RestoreGprsConfiguration	1
+../src/configuration.c:408:1:config_RestoreConfigurationControlBytes	2
+../src/configuration.c:441:1:config_SaveConfigurationControlBytes	1
+../src/configuration.c:468:1:config_SaveDosageConfiguration	1
+../src/configuration.c:483:1:config_RestoreDosageConfiguration	1
+../src/configuration.c:500:1:config_SaveLevel	1
+../src/configuration.c:520:1:config_RestoreLevel	1
+../src/configuration.c:543:1:config_SaveAnalogConfig	1
+../src/configuration.c:562:1:config_RestoreAnalogConfig	1

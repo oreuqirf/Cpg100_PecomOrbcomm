@@ -1,0 +1,6 @@
+../src/page.c:36:1:page_NonVolatileMemoryInitialization	0	static
+../src/page.c:53:1:page_StoreToNonVolatileMemory	24	static
+../src/page.c:118:1:page_RestoreFromNonVolatileMemory	8	static
+../src/page.c:142:1:page_RestoreSeveralFromNonVolatileMemory	8	static
+../src/page.c:166:1:page_PageErase	8	static
+../src/page.c:176:1:page_ClearHoleMemory	8	static
